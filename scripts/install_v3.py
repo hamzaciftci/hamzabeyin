@@ -16,6 +16,10 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+# HAMZABEYIN: HB-14 PowerShell treats U+2018/U+2019/U+201A/U+201B as single quotes too.
+def _ps_quote(value):
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", str(value)) + "'"
+
 sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -294,7 +298,7 @@ def commands(argv):
     posix = shlex.join(portable_argv)
     # Explicit PowerShell invocation with single-quoted literals inside encoded code.
     # EncodedCommand prevents cmd.exe metacharacters in paths being evaluated.
-    script = "& " + " ".join("'" + str(value).replace("'", "''") + "'" for value in argv)
+    script = "& " + " ".join(_ps_quote(value) for value in argv)
     script += "; exit $LASTEXITCODE"
     encoded = base64.b64encode(script.encode("utf-16le")).decode()
     launcher = "powershell.exe"
@@ -588,7 +592,7 @@ def vault_rebind(vault, state, manifest, allowed):
     if not allowed:
         raise ValueError("State is bound to another vault path: " + bound + " (this install: " + str(vault) +
                          "). If this vault was moved or renamed here, rerun with --rebind-state; "
-                         "see https://github.com/avenoxai/avenoxbeyin/blob/main/docs/v3/MULTI-MACHINE.md")
+                         "see https://github.com/hamzaciftci/hamzabeyin/blob/main/docs/v3/MULTI-MACHINE.md")
     if not old.is_absolute():
         raise ValueError("Rebind refused: the recorded vault path " + bound + " is not an absolute path on this "
                          "machine; this state was not created here")
@@ -599,7 +603,7 @@ def vault_rebind(vault, state, manifest, allowed):
             raise ValueError("Rebind refused: " + bound + " still exists or cannot be checked, and it may be "
                              "another copy of this vault using the same state. If it is a leftover, move or "
                              "rename it and rerun; to keep both, install this copy with a copy of the state "
-                             "folder. See https://github.com/avenoxai/avenoxbeyin/blob/main/docs/v3/MULTI-MACHINE.md")
+                             "folder. See https://github.com/hamzaciftci/hamzabeyin/blob/main/docs/v3/MULTI-MACHINE.md")
     item = manifest.get("files", {}).get(".beyin-runtime.json")
     baseline = (base64.b64decode(item["installed_content"])
                 if isinstance(item, dict) and item.get("installed_content") else None)

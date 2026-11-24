@@ -7,6 +7,13 @@ a boundary while the raw pattern sees only part of an interrupted token.
 Arbitrary base64 is not decoded: a zero-width character must not hide a secret,
 and stripping format characters must not turn a short or placeholder literal
 into a pattern that redacts ordinary text. The existing Basic auth check stays.
+
+HAMZABEYIN: Turkish personal data (TCKN, IBAN, VKN, phone numbers) and payment
+card numbers are a second category, on by default (``pii=True``). Every number
+pattern is validated (checksum, IBAN mod-97, Luhn plus issuer prefix, or a label
+word such as "VKN") so ordinary IDs, dates and timestamps stay text. E-mail
+addresses are a third category that callers opt into (``email=True``): notes
+legitimately carry the owner's own addresses, capture and chat-trace text does not.
 """
 from __future__ import annotations
 
@@ -85,6 +92,199 @@ BUILTIN_PATTERNS = (
 )
 
 
+# HAMZABEYIN: validated personal-data patterns -------------------------------------
+class _Span:
+    """The part of a candidate that passed validation; quacks like re.Match for _redact."""
+    __slots__ = ('_text', '_start', '_end')
+
+    def __init__(self, text, start, end):
+        self._text, self._start, self._end = text, start, end
+
+    def start(self):
+        return self._start
+
+    def end(self):
+        return self._end
+
+    def group(self, *_):
+        return self._text[self._start:self._end]
+
+    __getitem__ = group
+
+
+class _Checked:
+    """A candidate regex whose match must also pass a validator (checksum, context).
+
+    `ends` lists candidate end positions, longest first, so a separator-grouped number
+    followed by another number (a card followed by a year) can still validate on its
+    own; `group` narrows the redacted span to the number after a label word.
+    """
+
+    def __init__(self, candidate, valid=None, ends=None, group=0, label='[REDACTED]'):
+        self.candidate, self.valid, self.ends, self.group = candidate, valid, ends, group
+        # A typed placeholder tells the reader what was removed; it contains no digit, so no
+        # later pattern can match inside it.
+        self.label = label
+
+    def finditer(self, text):
+        position = 0
+        while position <= len(text):
+            match = self.candidate.search(text, position)
+            if match is None:
+                return
+            start = match.start(self.group)
+            for end in (self.ends(text, match) if self.ends else (match.end(self.group),)):
+                if self.valid is None or self.valid(text[start:end]):
+                    yield _Span(text, start, end)
+                    position = end
+                    break
+            else:
+                position = match.start() + 1
+
+    def subn(self, replacement, text):
+        parts, last, count = [], 0, 0
+        for span in self.finditer(text):
+            parts += [text[last:span.start()], replacement]
+            last = span.end()
+            count += 1
+        parts.append(text[last:])
+        return ''.join(parts), count
+
+
+def _token_ends(text, match, alphabet):
+    """End positions inside a match where the token stops (next character is not in alphabet)."""
+    ends = []
+    for index in range(match.end(), match.start(), -1):
+        if text[index - 1] in alphabet and (index == len(text) or text[index] not in alphabet):
+            ends.append(index)
+    return ends
+
+
+_DIGITS = frozenset('0123456789')
+_ALNUM = frozenset('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz')
+# A number must stand alone: no letter, digit or underscore around it (hashes, IDs) and
+# no decimal continuation (3.14159..., 1,000,000). A sentence-ending period still ends it.
+_NUM_START = r'(?<![A-Za-z0-9_])(?<![0-9][.,])'
+_NUM_END = r'(?![A-Za-z0-9_])(?![.,][0-9])'
+
+
+def tckn_valid(value):
+    """Official T.C. Kimlik No checksum: 11 digits, no leading zero, digits 10 and 11 check."""
+    digits = [int(c) for c in value if c.isdigit()]
+    if len(digits) != 11 or digits[0] == 0:
+        return False
+    odd, even = sum(digits[0:9:2]), sum(digits[1:8:2])
+    return (odd * 7 - even) % 10 == digits[9] and sum(digits[:10]) % 10 == digits[10]
+
+
+# Registered IBAN lengths (ISO 13616); an unknown country is not treated as an IBAN.
+_IBAN_LENGTHS = dict(
+    AD=24, AE=23, AL=28, AT=20, AZ=28, BA=20, BE=16, BG=22, BH=22, BR=29, BY=28, CH=21, CR=22,
+    CY=28, CZ=24, DE=22, DK=18, DO=28, EE=20, EG=29, ES=24, FI=18, FO=18, FR=27, GB=22, GE=22,
+    GI=23, GL=18, GR=27, GT=28, HR=21, HU=28, IE=22, IL=23, IQ=23, IS=26, IT=27, JO=30, KW=30,
+    KZ=20, LB=28, LC=32, LI=21, LT=20, LU=20, LV=21, MC=27, MD=24, ME=22, MK=19, MR=27, MT=31,
+    MU=30, NL=18, NO=15, PK=24, PL=28, PS=29, PT=25, QA=29, RO=24, RS=22, SA=24, SC=31, SE=24,
+    SI=19, SK=24, SM=27, ST=25, SV=28, TL=23, TN=24, TR=26, UA=29, VA=22, VG=24, XK=20)
+
+
+def iban_valid(value):
+    """Country length plus the ISO 7064 mod-97 check; spaces between groups are allowed."""
+    compact = value.replace(' ', '').upper()
+    if (_IBAN_LENGTHS.get(compact[:2]) != len(compact) or not compact.isascii()
+            or not compact.isalnum() or not compact[2:4].isdigit()):
+        return False
+    if compact[:2] == 'TR' and not compact[4:].isdigit():
+        return False
+    rearranged = compact[4:] + compact[:4]
+    return int(''.join(str(int(c, 36)) for c in rearranged)) % 97 == 1
+
+
+def luhn_valid(digits):
+    total = 0
+    for index, char in enumerate(reversed(digits)):
+        value = int(char)
+        if index % 2:
+            value = value * 2 - 9 if value > 4 else value * 2
+        total += value
+    return total % 10 == 0
+
+
+def card_valid(value):
+    """Luhn plus a known issuer prefix and length: random digit runs and timestamps stay text."""
+    digits = ''.join(c for c in value if c.isdigit())
+    length = len(digits)
+    if not 13 <= length <= 19 or not luhn_valid(digits):
+        return False
+    n6 = int(digits[:6])
+    return ((digits[0] == '4' and length in (16, 18, 19))                         # Visa
+            or (510000 <= n6 <= 559999 and length == 16)                          # Mastercard
+            or (222100 <= n6 <= 272099 and length == 16)                          # Mastercard 2-series
+            or (digits[:2] in ('34', '37') and length == 15)                      # American Express
+            or (digits[:4] == '9792' and length == 16)                            # Troy
+            or ((digits[:4] == '6011' or digits[:2] == '65' or 644 <= n6 // 1000 <= 649)
+                and 16 <= length <= 19)                                           # Discover
+            or (3528 <= n6 // 100 <= 3589 and 16 <= length <= 19)                 # JCB
+            or (digits[:2] == '62' and 16 <= length <= 19)                        # UnionPay
+            or ((digits[:2] in ('36', '38', '39') or 300 <= n6 // 1000 <= 305)
+                and 14 <= length <= 19))                                          # Diners
+
+
+def _ends_alnum(text, match):
+    return _token_ends(text, match, _ALNUM)
+
+
+def _ends_digits(text, match):
+    return _token_ends(text, match, _DIGITS)
+
+
+# A label word lets an unvalidated number be redacted: "VKN: 1234567890", or a TCKN typed
+# with a typo, still belongs to a person or company. Only the number is masked.
+_TCKN_LABEL = (r'(?:t\.?[ \t]?c\.?[ \t]?kimlik(?:[ \t]?(?:no|numaras[ıi]|numara))?|tckn|tc[ \t]?no'
+               r'|kimlik[ \t]?(?:no|numaras[ıi]))')
+_VKN_LABEL = r'(?:v\.?k\.?n\.?|vergi(?:[ \t]+kimlik)?[ \t]*(?:no|numaras[ıi]|numara))'
+_LABEL_GAP = r'(?!\w)[ \t]*[.:=#-]?[ \t]*'
+
+PII_PATTERNS = (
+    # IBAN, Turkish (TR + 24 digits) and other registered countries, compact or grouped by 4.
+    _Checked(re.compile(r'(?i)(?<![A-Za-z0-9_])[A-Z]{2}[0-9]{2}(?: ?[A-Z0-9]){11,30}'),
+             iban_valid, _ends_alnum, label='[IBAN]'),
+    # Payment card: 13-19 contiguous digits, or groups of four (Amex 4-6-5) split by a space or
+    # dash; Luhn + issuer. Fixed groups keep a long run of single digits ("1 2 3 ...") linear.
+    _Checked(re.compile(_NUM_START + r'(?:[0-9]{13,19}(?![0-9])|[0-9]{4}(?:[ -][0-9]{4}){2,3}(?:[ -][0-9]{1,4})?'
+                        r'|[0-9]{4}[ -][0-9]{6}[ -][0-9]{5})'), card_valid, _ends_digits, label='[kart]'),
+    # TCKN: 11 digits with the official checksum.
+    _Checked(re.compile(_NUM_START + r'[1-9][0-9]{10}' + _NUM_END), tckn_valid, label='[TCKN]'),
+    # TCKN typed in groups ("123 456 789 01", "1234-5678-901"): single spaces or dashes between
+    # digits, never inside a longer grouped number; the same checksum decides.
+    _Checked(re.compile(r'(?<![A-Za-z0-9_])(?<![0-9][ -])(?<![0-9][.,])[1-9](?:[ -]?[0-9]){10}(?![ -]?[0-9])'
+                        r'(?![A-Za-z_])(?![.,][0-9])'),
+             lambda value: ('-' in value or ' ' in value) and tckn_valid(value), label='[TCKN]'),
+    # Password key-value pairs (Turkish and English keys): "şifre: x", "parola=x", "pwd: x".
+    # Only the value is masked; an already masked value ("[REDACTED]") stays as it is.
+    _Checked(re.compile(r'(?i)(?<![\w-])(?:[sş][iıİ]fre(?:si|m|niz)?|parola(?:s[ıi]|m|n[ıi]z)?|pass(?:word|wd)|pwd)'
+                        r'[ \t]*[:=][ \t]*(["\']?)((?![\[<])[^\s"\',;]{3,})\1'), group=2, label='[sifre]'),
+    # Labelled TCKN (11 digits) or VKN (10 digits). The VKN checksum is not applied: a bare
+    # 10-digit number is also a Unix timestamp or a phone number, so the label is required.
+    _Checked(re.compile(r'(?i)(?<!\w)' + _TCKN_LABEL + _LABEL_GAP + r'([0-9]{11})' + _NUM_END), group=1, label='[TCKN]'),
+    _Checked(re.compile(r'(?i)(?<!\w)' + _VKN_LABEL + _LABEL_GAP + r'([0-9]{10})' + _NUM_END), group=1, label='[VKN]'),
+    # Turkish phone: +90 / 0090 / 0 then a 2xx-5xx or 8xx area code and 7 digits, with the usual
+    # spaces, dashes, dots or parentheses. Without a prefix only a mobile grouped as 5xx xxx xx xx.
+    _Checked(re.compile(r'(?<![\w+(])(?<![0-9][.,])(?:(?:\+|00)90[ -]?\(?0?|\(?0[ -]?\(?)[2-58][0-9]{2}\)?'
+                        r'[ .-]?[0-9]{3}[ .-]?[0-9]{2}[ .-]?[0-9]{2}(?![0-9])(?![.,][0-9])'), label='[telefon]'),
+    _Checked(re.compile(r'(?<![\w+(.,])5[0-9]{2} [0-9]{3} [0-9]{2} [0-9]{2}(?![0-9])(?![.,][0-9])'),
+             label='[telefon]'),
+)
+
+# HAMZABEYIN: opt-in category; see the module docstring.
+EMAIL_PATTERN = _Checked(re.compile(
+    r'(?<![\w.%+-])[A-Za-z0-9][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?'
+    r'(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*\.[A-Za-z]{2,24}(?![\w-])'), label='[e-posta]')
+
+
+def _patterns(pii, email):
+    return BUILTIN_PATTERNS + (PII_PATTERNS if pii else ()) + ((EMAIL_PATTERN,) if email else ())
+
+
 def _custom_literals(state):
     """Load bounded literal values, not executable regular expressions."""
     path = Path(state) / 'secret-patterns.txt'
@@ -116,7 +316,7 @@ def _sub_normalized(pattern, text, positions):
     parts, mapped, spans = [], [], []
     end, count = 0, 0
     for match in pattern.finditer(text):
-        value = '[REDACTED]'
+        value = getattr(pattern, 'label', '[REDACTED]')
         parts.append(text[end:match.start()])
         mapped.extend(positions[end:match.start()])
         parts.append(value)
@@ -150,7 +350,7 @@ def _redact(text, patterns):
     if text.isascii() or not any(unicodedata.category(character) == 'Cf' for character in text):
         result, count = text, 0
         for pattern in patterns:
-            result, matches = pattern.subn('[REDACTED]', result)
+            result, matches = pattern.subn(getattr(pattern, 'label', '[REDACTED]'), result)
             count += matches
         return result, count
     positions = [index for index, character in enumerate(text)
@@ -170,10 +370,12 @@ def _redact(text, patterns):
     return _restore_original(text, spans)
 
 
-def redact(text, state):
+def redact(text, state, *, pii=True, email=False):
+    """Return (text, count). HAMZABEYIN: pii (default on) adds the validated Turkish personal
+    data and card patterns; email (opt-in) also masks e-mail addresses."""
     if not isinstance(text, str):
         raise ValueError('secret filter input must be text')
-    result, count = _redact(text, BUILTIN_PATTERNS)
+    result, count = _redact(text, _patterns(pii, email))
     def redact_basic(match):
         nonlocal count
         try:

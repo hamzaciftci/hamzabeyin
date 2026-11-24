@@ -1,5 +1,6 @@
 """Popup v2 source policy and card compatibility, with no desktop or network."""
 import contextlib
+import json
 import os
 from pathlib import Path
 import sys
@@ -196,7 +197,13 @@ class CardCompatibilityTest(unittest.TestCase):
         self.assertEqual(engine.sync()['status'], 'succeeded')
         self.assertEqual(engine.store.retrieve('secondary mail privacy canary')['records'], [])
         private = engine.store.retrieve('secondary mail privacy canary', audience='private')['records']
-        self.assertEqual(len(private), 1)
+        # HAMZABEYIN (HB-04): a capture card is `trust: untrusted`, so even the private audience
+        # gets no automatic copy of it; the indexed row still carries both markers.
+        self.assertEqual(private, [])
+        with engine.store._connect() as db:
+            rows = [json.loads(row[0]) for row in db.execute('SELECT payload FROM records')]
+        card_rows = [row for row in rows if 'secondary mail privacy canary' in row.get('text', '')]
+        self.assertEqual([(row['visibility'], row['trust']) for row in card_rows], [('private', 'untrusted')])
 
     def test_adding_a_mail_url_to_an_existing_card_upgrades_privacy(self):
         import beyin_v3_triage as triage

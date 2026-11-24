@@ -59,6 +59,8 @@ jobs:
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
           python scripts/build_v3_release.py --version "$VERSION" --output "dist/beyin-v3-$VERSION.zip"
+          # HAMZABEYIN: read-only download of upstream's historical 3.0.2/3.1.0 packages, used
+          # only as upgrade-from baselines (every real install began upstream). See GUNCELLEME.md.
           bash scripts/download_v3_release_baselines.sh
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -145,7 +147,7 @@ jobs:
             echo 'Release already exists; refusing to overwrite it.' >&2
             exit 1
           fi
-          gh release create "v$VERSION" "dist/beyin-v3-$VERSION.zip" "dist/beyin-v3-$VERSION.zip.sha256" --target "$GITHUB_SHA" --title "AvenoxBeyin v$VERSION" --notes-file "docs/v3/releases/$VERSION.md" --draft
+          gh release create "v$VERSION" "dist/beyin-v3-$VERSION.zip" "dist/beyin-v3-$VERSION.zip.sha256" --target "$GITHUB_SHA" --title "HamzaBeyin v$VERSION" --notes-file "docs/v3/releases/$VERSION.md" --draft
           gh release edit "v$VERSION" --draft=false --latest
       - name: Download published assets and verify again
         run: |
@@ -161,6 +163,8 @@ jobs:
           sys.path.insert(0, 'template/.claude/scripts')
           import beyin_v3_releases as r
           import beyin_v3_update as u
+          # HAMZABEYIN: the updater must read the repository this workflow just published to.
+          assert r.RELEASE_REPO == os.environ['GITHUB_REPOSITORY'], (r.RELEASE_REPO, os.environ['GITHUB_REPOSITORY'])
           metadata, _ = r.fetch_metadata()
           assert metadata['version'] == os.environ['VERSION']
           with tempfile.TemporaryDirectory() as folder:

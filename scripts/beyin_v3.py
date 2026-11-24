@@ -253,7 +253,7 @@ def state_location(vault: Path, state: Path, windows=None) -> dict:
             "machine. The installer pins an absolute path, so this one was written by another OS "
             "through a synced vault or edited by hand (#249); the installed beyin.py reads this "
             "machine's default state instead. Installation files are per machine and stay out of "
-            "the sync; see https://github.com/avenoxai/avenoxbeyin/blob/main/docs/v3/MULTI-MACHINE.md.")
+            "the sync; see https://github.com/hamzaciftci/hamzabeyin/blob/main/docs/v3/MULTI-MACHINE.md.")  # HAMZABEYIN: fork docs URL
     elif resolve_state(vault, Path(pinned)) != resolved:
         report['warnings'].append('foreign_default_state: the synced default state belongs to another user or OS; '
                                   'this machine uses its local default. Reinstall here to bind lifecycle commands.')
@@ -268,7 +268,7 @@ def state_location(vault: Path, state: Path, windows=None) -> dict:
             "container (Packages\\...\\LocalCache). That path carries the package "
             "identity and goes away when the package is reset or reinstalled under another "
             "identity. Moving the state to a plain local directory is the durable fix; "
-            "see https://github.com/avenoxai/avenoxbeyin/blob/main/docs/v3/UPDATE.md.")
+            "see https://github.com/hamzaciftci/hamzabeyin/blob/main/docs/v3/UPDATE.md.")  # HAMZABEYIN: fork docs URL
     if report["pin_resolves_elsewhere"] and windows:
         report["warnings"].append(
             "pin_resolves_elsewhere: this process resolves the pinned path to " + str(resolved) +
@@ -289,14 +289,14 @@ def state_location(vault: Path, state: Path, windows=None) -> dict:
             "state_split: this vault has an installed state root on both sides of the package "
             "redirect (" + ", ".join(report["sibling_state_roots"]) + "). Each one carries its own "
             "database, so which half a session reads depends on whether it runs inside the "
-            "package. Keep one and move it out of the container; see https://github.com/avenoxai/avenoxbeyin/blob/main/docs/v3/UPDATE.md.")
+            "package. Keep one and move it out of the container; see https://github.com/hamzaciftci/hamzabeyin/blob/main/docs/v3/UPDATE.md.")  # HAMZABEYIN: fork docs URL
     return report
 
 
 def backup_advisory(vault: Path) -> dict:
     """Local configuration hint only; never contacts remotes or asserts a backup exists."""
     report = {'status': 'unknown', 'backup_verified': False, 'remote_configured': False,
-              'guide': 'https://github.com/avenoxai/avenoxbeyin/blob/main/docs/v3/BACKUP.md'}
+              'guide': 'https://github.com/hamzaciftci/hamzabeyin/blob/main/docs/v3/BACKUP.md'}  # HAMZABEYIN: fork docs URL
     env = {key: value for key, value in os.environ.items() if not key.upper().startswith('GIT_')}
     env.update(GIT_OPTIONAL_LOCKS='0', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                GIT_TERMINAL_PROMPT='0', GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='', LC_ALL='C')
@@ -353,7 +353,7 @@ def receipt_line_endings(vault: Path) -> dict:
                 "warning": "line_endings: core.autocrlf=true and receipts/ is not pinned, so a receipt synced "
                            "from another machine can be checked out as CRLF. Current receipt identity accepts "
                            "newline-only changes; older clients may report collisions. Add 'receipts/** -text' to the "
-                           "vault's .gitattributes and check the receipts out again; see https://github.com/avenoxai/avenoxbeyin/blob/main/docs/v3/MULTI-MACHINE.md."}
+                           "vault's .gitattributes and check the receipts out again; see https://github.com/hamzaciftci/hamzabeyin/blob/main/docs/v3/MULTI-MACHINE.md."}  # HAMZABEYIN: fork docs URL
     except Exception as exc:  # no git, a hung git or a broken config must never hide the rest of doctor
         return {"status": "unavailable", "error": type(exc).__name__}
 
@@ -409,7 +409,7 @@ ERROR_HINTS = {
     "runtime belongs to another vault": (
         "Bu state baska bir vault yoluna bagli. Vault tasindiysa ya da adi degistiyse paketteki kurucuyu "
         "yeni vault yolu, ayni --state ve --rebind-state ile calistir; eski yol hala duruyorsa kurucu reddeder. "
-        "Ayrinti: https://github.com/avenoxai/avenoxbeyin/blob/main/docs/v3/MULTI-MACHINE.md"),
+        "Ayrinti: https://github.com/hamzaciftci/hamzabeyin/blob/main/docs/v3/MULTI-MACHINE.md"),  # HAMZABEYIN: fork docs URL
 }
 
 
@@ -619,7 +619,7 @@ def hook_paths(vault: Path) -> dict:
                           "from another machine). Run the installer again on this machine with this vault; if the "
                           "vault moved from another account or folder, pass the old state folder (or a copy) with "
                           "--state, and --rebind-state when the installer asks for it. Keep hook files out of sync: "
-                          "https://github.com/avenoxai/avenoxbeyin/blob/main/docs/v3/MULTI-MACHINE.md")
+                          "https://github.com/hamzaciftci/hamzabeyin/blob/main/docs/v3/MULTI-MACHINE.md")  # HAMZABEYIN: fork docs URL
     return result
 
 
@@ -637,7 +637,8 @@ def _hook_commands(argv):
         raise ValueError("Newlines or NUL in command paths are unsupported")
     portable_argv = [str(value).replace("\\", "/") if os.name == "nt" else str(value) for value in argv]
     posix = shlex.join(portable_argv)
-    script = "& " + " ".join("'" + str(value).replace("'", "''") + "'" for value in argv)
+    # HAMZABEYIN: HB-14 PowerShell treats U+2018/U+2019/U+201A/U+201B as single quotes too.
+    script = "& " + " ".join("'" + re.sub("(['‘’‚‛])", r"\1\1", str(value)) + "'" for value in argv)
     script += "; exit $LASTEXITCODE"
     encoded = base64.b64encode(script.encode("utf-16le")).decode()
     launcher = "powershell.exe"
@@ -1063,6 +1064,24 @@ RECAP_BOUND = (r"\d{4}-\d{2}-\d{2}"
                r"(T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:\d{2}))?")
 
 
+# HAMZABEYIN: recap firm gate (beyin_v3_kapsam), used only when a registry exists or a flag is given.
+def _hb_receipt_gate(store, firma=None, all_firms=False):
+    """HAMZABEYIN: recent_receipts keep/redact/label for the firm gate (beyin_v3_kapsam.receipt_view);
+    {} without a registry, so recap output stays upstream's. An unknown --firma is an error."""
+    if not (store.vault_root / ".hamzabeyin.json").exists() and firma is None and not all_firms:
+        return {}
+    _ensure_scripts_path()
+    try:
+        import beyin_v3_kapsam
+    except ModuleNotFoundError:
+        return {}
+    view = beyin_v3_kapsam.receipt_view(store, firma=firma, all_firms=bool(all_firms))
+    if view is None:
+        return {}
+    keep, redact, label = view
+    return {'keep': keep, 'redact': redact, 'label': label}
+
+
 def recap_bound(value: str):
     """argparse type of recap --since/--until: a local calendar day or an exact instant.
 
@@ -1141,6 +1160,9 @@ def parser(note_namespace=None, is_json=False):
     recap.add_argument("--until", type=recap_bound, metavar="DATE",
                        help="Explicit range end, inclusive: YYYY-MM-DD covers that whole local day; without "
                             "--since there is no lower bound")
+    # HAMZABEYIN: firma kapsami; varsayilan kapsamsiz (kati firmalarin receipt'leri gizli)
+    recap.add_argument("--firma", help="Aktif firma kapsami (o firmanin receipt'leri de gorunur)")
+    recap.add_argument("--tum-firmalar", action="store_true", help="Kati firma receipt'lerini de getir (hook'ta asla)")
     recap.set_defaults(usage_error=recap.error)  # cross-flag checks in main() report with recap's own usage
     triage = sub.add_parser("triage", help="Vault digestion report: inbox items, stale tasks/threads, and weekly knowledge summary")
     triage.add_argument("--stale-days", type=int, default=14, help="Age threshold for open tasks and Threads ISO date mentions (default: 14)")
@@ -1288,6 +1310,9 @@ def parser(note_namespace=None, is_json=False):
     context.add_argument("--budget-chars", type=int, default=8000)
     context.add_argument("--no-sync", action="store_true", help="Read an existing index without writing to the vault or runtime")
     context.add_argument("--jev", action="store_true", help="Explicit optional remote advisor; requires state/jev.json and --project")
+    # HAMZABEYIN: firma kapsami (beyin_v3_kapsam); --tum-firmalar yalniz bilincli CLI kullanimi
+    context.add_argument("--firma", help="Aktif firma kapsami (kati firma kayitlari yalniz kendi kapsaminda gorunur)")
+    context.add_argument("--tum-firmalar", action="store_true", help="Kati firma kayitlarini da getir (hook'ta asla)")
     review = sub.add_parser("jev-review", help="Advisory source review; never saves or approves a candidate")
     review.add_argument("--file", required=True, help="JSON proposal (maximum 24,000 characters)")
     review.add_argument("--project", required=True)
@@ -1381,6 +1406,14 @@ def parser(note_namespace=None, is_json=False):
     moc_parser = sub.add_parser("moc", help="Generate or update Obsidian Map of Content (MOC) note (RFC #368 P0-E)")
     moc_parser.add_argument("--folder", default="knowledge", help="Vault-relative folder for MOC (default: knowledge)")
     moc_parser.add_argument("--file", default="MOC.md", help="Filename of MOC (default: MOC.md)")
+    # HAMZABEYIN: `hb` alt komutlari ayri modulde (beyin_v3_hamzabeyin.py). Bozuk ya da eksik bir eklenti
+    # upstream komutlarini asla durdurmaz; o durumda yalniz `hb` bilinmeyen komut olur.
+    try:
+        _ensure_scripts_path()
+        import beyin_v3_hamzabeyin
+        beyin_v3_hamzabeyin.add_parser(sub)
+    except Exception:
+        pass
     return root
 
 
@@ -1478,6 +1511,16 @@ def main(argv=None, return_result=False):
         state = (args.state.expanduser() if args.state else default_state(vault)).resolve()
         if state == vault or vault in state.parents:
             raise ValueError("--state must be outside the vault")
+        # HAMZABEYIN: `hb` komutlari kendi modulunde; motor yazma yollarini load_sync ile kullanir.
+        if args.command == "hb":
+            import beyin_v3_hamzabeyin
+            result, code = beyin_v3_hamzabeyin.run(args, vault, state, load_sync)
+            if result.get("yazilan") and (os.environ.get("CLAUDE_CODE_SESSION_ID") or os.environ.get("PI_SESSION_ID")):
+                mark_session_edit(state, vault, next((s for s in result["yazilan"] if s.endswith(".md")), None))
+            if return_result:
+                return result, code
+            print(json.dumps(result, ensure_ascii=True, indent=2))
+            return code
         read_only_context = args.command == "context" and args.no_sync
         context_selftest = args.command == "selftest" and args.mode == "context"
         if args.command == "selftest" and args.budget is not None and (not context_selftest or args.budget < 0):
@@ -1772,6 +1815,16 @@ def main(argv=None, return_result=False):
                 result['scheduled_check'] = scheduled.doctor(state)
             except Exception as exc:
                 result['scheduled_check'] = {'status': 'unavailable', 'error': type(exc).__name__}
+            # HAMZABEYIN: firm registry health (.hamzabeyin.json); absent registry adds no key.
+            try:
+                import beyin_v3_kapsam
+                kapsam_status = beyin_v3_kapsam.doctor_status(vault, state)
+                if kapsam_status is not None:
+                    result['hamzabeyin_kapsam'] = kapsam_status
+            except ModuleNotFoundError:
+                pass
+            except Exception as exc:  # never hides the rest of doctor
+                result['hamzabeyin_kapsam'] = {'status': 'unavailable', 'error': type(exc).__name__}
             try:  # information only: a stale-path report must never hide the rest of doctor
                 result['hook_paths'] = hook_paths(vault)
             except Exception as exc:
@@ -2144,6 +2197,7 @@ def main(argv=None, return_result=False):
             with store._connect() as db:
                 # Without the range flags this is exactly the call recap made before they existed.
                 bounds = {name: bound for name, bound in (('since', args.since), ('until', args.until)) if bound is not None}
+                bounds.update(_hb_receipt_gate(store, args.firma, args.tum_firmalar))  # HAMZABEYIN
                 result = recent_receipts(db, days=days, limit=args.limit, vault=vault, **bounds)
             view_conflicts = [c for c in refreshed.get('conflicts', []) if is_receipt_view_conflict(c)]
             if view_conflicts:
@@ -2317,6 +2371,10 @@ def main(argv=None, return_result=False):
                 params.update(supplied)
             if args.project is not None:
                 params["project"] = args.project
+            # HAMZABEYIN: firma kapsami yalniz verildiginde iletilir (retrieve(firma=..., all_firms=...)).
+            if args.firma is not None or args.tum_firmalar:
+                params["firma"] = args.firma
+                params["all_firms"] = bool(args.tum_firmalar)
             if not isinstance(params["query"], str) or not params["query"].strip():
                 raise ValueError("context requires a nonempty query")
             if params["project"] is None:

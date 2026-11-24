@@ -25,10 +25,12 @@ import re
 import secrets
 import socket
 import socketserver
+import subprocess
 import sys
 import tempfile
 import threading
 import time
+import traceback
 import unicodedata
 import urllib.parse
 import webbrowser
@@ -65,12 +67,84 @@ STATIC = {
     '/app.js': ('text/javascript; charset=utf-8', ui.APP_JS),
 }
 
+# HAMZABEYIN: optional plugin seam (beyin_v3_merkez, the control center). Without the module the
+# panel is exactly the core one. A plugin adds GET/POST routes under PLUGIN_PREFIX only, never
+# replaces a core route or static file, and runs behind the same Host/Origin, session, CSRF,
+# read-only and runtime-change checks as every core route.
+PLUGIN_PREFIX = '/api/merkez/'
+
+
+def _load_plugin():
+    def table(plugin, name):
+        found = getattr(plugin, name, None)
+        return {p: f for p, f in found.items() if isinstance(p, str) and p.startswith(PLUGIN_PREFIX) and callable(f)} \
+            if isinstance(found, dict) else {}
+    try:
+        import beyin_v3_merkez as plugin
+        error = getattr(plugin, 'MerkezHatasi', None)
+        assets = {p: t for p, t in dict(getattr(plugin, 'STATIC', None) or {}).items() if isinstance(t, str)
+                  and isinstance(p, str) and re.fullmatch(r'/[a-z][a-z0-9_-]*\.(?:js|css)', p) and p not in STATIC}
+        return (table(plugin, 'GET_ROUTES'), table(plugin, 'POST_ROUTES'),
+                error if isinstance(error, type) and issubclass(error, Exception) else None, assets)
+    except Exception:  # absent or broken: the core panel never depends on it
+        return {}, {}, None, {}
+
+
+PLUGIN_GET, PLUGIN_POST, PLUGIN_ERROR, _assets = _load_plugin()
+PLUGIN_ASSETS = list(_assets)
+STATIC.update({p: ('text/css; charset=utf-8' if p.endswith('.css') else 'text/javascript; charset=utf-8', t)
+               for p, t in _assets.items()})
+
+
+# HAMZABEYIN: receipt firm gate and badge helpers for /api/makbuzlar.
+def _hb_receipt_gate(store, firma=None, all_firms=False):
+    """HAMZABEYIN: recent_receipts keep/redact/label of the firm gate; {} without a registry.
+    The default is the unscoped gate (strict firms hidden); the owner's explicit firma or
+    tum_firmalar query parameter on this authenticated panel widens it. Unknown firma: 400."""
+    if not (Path(store.vault_root) / '.hamzabeyin.json').exists():
+        return {}
+    try:
+        import beyin_v3_kapsam
+    except ModuleNotFoundError:
+        return {}
+    try:
+        view = beyin_v3_kapsam.receipt_view(store, firma=firma or None, all_firms=bool(all_firms))
+    except ValueError as exc:
+        raise WebError(400, 'Bilinmeyen firma') from exc
+    if view is None:
+        return {}
+    keep, redact, label = view
+    return {'keep': keep, 'redact': redact, 'label': label}
+
+
+def _hb_firm_badge(vault, firm):
+    """HAMZABEYIN: {'firma', 'firma_ad', 'kati'} for a receipt row; empty for an unaffiliated one."""
+    if not firm:
+        return {}
+    try:
+        import beyin_v3_kapsam
+        registry = beyin_v3_kapsam.load_registry(vault)
+        entry = registry.get('firmalar', {}).get(firm) or {}
+        return {'firma': firm, 'firma_ad': entry.get('ad') or firm, 'kati': beyin_v3_kapsam.is_strict(registry, firm)}
+    except Exception:
+        return {'firma': firm, 'firma_ad': firm, 'kati': True}
+
 
 class WebError(Exception):
     def __init__(self, status, message):
         super().__init__(message)
         self.status = status
         self.message = message
+
+
+def _plugin_call(fn, core, argument):
+    """HAMZABEYIN: a plugin's own (status, message) error is a WebError; anything else is a 500."""
+    try:
+        return fn(core, argument)
+    except Exception as exc:
+        if PLUGIN_ERROR is not None and isinstance(exc, PLUGIN_ERROR) and 400 <= getattr(exc, 'status', 0) < 500:
+            raise WebError(exc.status, str(getattr(exc, 'message', '') or 'İstek geçersiz')[:300]) from None
+        raise
 
 
 def load_cli():
@@ -255,14 +329,18 @@ class Core:
                 'tur': _text(record.get('kind')), 'metin': text[:MAX_RECORD_CHARS],
                 'kisaltildi': len(text) > MAX_RECORD_CHARS}
 
-    def receipts(self):
+    def receipts(self, firma=None, all_firms=False):  # HAMZABEYIN: firm gate (default: strict firms hidden)
         store = self.store()
         from beyin_v3_projections import recent_receipts  # withholds private and missing refs itself
+        gate = _hb_receipt_gate(store, firma, all_firms)  # HAMZABEYIN
         with store._connect() as db:
-            result = recent_receipts(db, days=RECEIPT_DAYS, limit=RECEIPT_LIMIT, vault=self.vault)
+            result = recent_receipts(db, days=RECEIPT_DAYS, limit=RECEIPT_LIMIT, vault=self.vault, **gate)
         items = [{'zaman': item.get('created_at'), 'ozet': str(item.get('summary') or '')[:2000],
                   'ozet_gizli': bool(item.get('summary_withheld')), 'kaynaklar': list(item.get('refs') or [])[:20],
                   'gizlenen': item.get('refs_withheld') or {}} for item in result.get('items', [])]
+        if gate:  # HAMZABEYIN: firm badge, as the control center labels its items
+            for item, raw in zip(items, result.get('items', [])):
+                item.update(_hb_firm_badge(self.vault, raw.get('firma')))
         return {'makbuzlar': items, 'toplam': result.get('total', 0), 'gun': RECEIPT_DAYS}
 
     def review(self):
@@ -535,10 +613,13 @@ class Handler(BaseHTTPRequestHandler):
             '/api/gorevler': core.tasks,
             '/api/ara': lambda: core.search(query.get('q', [''])[0]),
             '/api/kayit': lambda: core.record(query.get('id', [''])[0]),
-            '/api/makbuzlar': core.receipts,
+            '/api/makbuzlar': lambda: core.receipts(  # HAMZABEYIN: ?firma=<id> or ?tum_firmalar=1
+                firma=query.get('firma', [''])[0] or None, all_firms=query.get('tum_firmalar', [''])[0] == '1'),
             '/api/hafiza': core.memory,
             '/api/gozden-gecir': core.review,
         }
+        for path, fn in PLUGIN_GET.items():  # HAMZABEYIN: plugin routes never replace a core one
+            routes.setdefault(path, lambda fn=fn: _plugin_call(fn, core, query))
         self._route(routes.get(url.path))
 
     def _page(self, token):
@@ -560,7 +641,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(401, ui.unlock_page(False).encode('utf-8'), 'text/html; charset=utf-8')
             return
         self.server.touch()
-        page = ui.index_page(self.server.sessions[session], self.server.read_only)
+        page = ui.index_page(self.server.sessions[session], self.server.read_only, PLUGIN_ASSETS)  # HAMZABEYIN
         self._send(200, page.encode('utf-8'), 'text/html; charset=utf-8')
 
     def _route(self, handler, *arguments):
@@ -571,8 +652,24 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, handler(*arguments))
         except WebError as exc:
             self._fail(exc.status, exc.message)
-        except Exception as exc:  # the page shows a short reason; nothing else leaves the process
-            self._fail(500, (type(exc).__name__ + ': ' + str(exc))[:300])
+        except Exception:  # HAMZABEYIN: the reason stays in a private local log, never in the response
+            self._fail(500, 'Beklenmeyen bir hata oldu (kayıt ' + self._log_unexpected() +
+                       '); ayrıntı state klasöründeki web/hata.log dosyasında.')
+
+    def _log_unexpected(self):
+        reference = secrets.token_hex(4)
+        try:
+            directory = self.server.core.state / 'web'
+            directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            log = directory / 'hata.log'
+            if log.is_file() and log.stat().st_size > 256 * 1024:
+                os.replace(log, directory / 'hata.log.1')
+            with open(log, 'a', encoding='utf-8') as stream:  # path only: a query can carry search text
+                stream.write(f"{time.strftime('%Y-%m-%dT%H:%M:%S')} {reference} {self.command} "
+                             f"{urllib.parse.urlsplit(self.path).path}\n{traceback.format_exc()}\n")
+        except OSError:
+            pass
+        return reference
 
     # --- POST ------------------------------------------------------------
     def do_POST(self):
@@ -621,6 +718,8 @@ class Handler(BaseHTTPRequestHandler):
         core = self.server.core
         routes = {'/api/gorev': core.create_task, '/api/gorev/durum': core.set_status,
                   '/api/esitle': lambda _: core.sync(), '/api/hafiza/sikistir': lambda _: core.compact()}
+        for route, fn in PLUGIN_POST.items():  # HAMZABEYIN: same read-only and CSRF rules as core writes
+            routes.setdefault(route, lambda data, fn=fn: _plugin_call(fn, core, data))
         if path in routes and self.server.read_only:
             self._fail(403, 'Sunucu salt okunur modda; yazma kapalı')
             return
@@ -653,10 +752,38 @@ def write_running(state, server):
         with os.fdopen(handle, 'w', encoding='utf-8') as stream:
             json.dump(data, stream)
         os.chmod(temporary, 0o600)
+        _owner_only_on_windows(temporary)  # HAMZABEYIN
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
+
+
+def _owner_only_on_windows(path):
+    """HAMZABEYIN: chmod does not reach a Windows ACL. Best effort: drop inherited entries and keep
+    full control for the current user only. The token file stays readable to its owner whatever
+    happens: if the ACL cannot be applied cleanly it is reset to the inherited default (the user
+    profile's own protection, as before)."""
+    if os.name != 'nt':
+        return
+    user, domain = os.environ.get('USERNAME'), os.environ.get('USERDOMAIN')
+    icacls = Path(os.environ.get('SystemRoot') or r'C:\Windows') / 'System32' / 'icacls.exe'
+    if not user or not icacls.is_file():
+        return
+    principal = domain + '\\' + user if domain else user
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    try:
+        done = subprocess.run([str(icacls), str(path), '/inheritance:r', '/grant:r', principal + ':F'],
+                              capture_output=True, timeout=10, creationflags=flags)
+        Path(path).read_bytes()
+        if done.returncode == 0:
+            return
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        subprocess.run([str(icacls), str(path), '/reset'], capture_output=True, timeout=10, creationflags=flags)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def clear_running(state, token=None):

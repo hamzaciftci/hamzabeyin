@@ -60,9 +60,12 @@ class PreferencesTest(unittest.TestCase):
         self.assertEqual(self.cli('doctor')['setup_summary']['profile'], 'custom')
 
     def test_secret_filter_is_explicit_and_survives_profile_changes(self):
-        self.assertFalse(self.cli('preferences')['preferences']['secret_filter'])
+        # HAMZABEYIN: the fork turns the filter on by default (HB-03); an explicit off survives.
+        self.assertTrue(self.cli('preferences')['preferences']['secret_filter'])
+        self.assertFalse(self.cli('preferences', '--secret-filter', 'off')['preferences']['secret_filter'])
+        self.assertFalse(self.cli('preferences', '--profile', 'economical')['preferences']['secret_filter'])
         self.assertTrue(self.cli('preferences', '--secret-filter', 'on')['preferences']['secret_filter'])
-        self.assertTrue(self.cli('preferences', '--profile', 'economical')['preferences']['secret_filter'])
+        self.assertTrue(self.cli('preferences', '--profile', 'manual')['preferences']['secret_filter'])
         self.assertFalse(self.cli('preferences', '--secret-filter', 'off')['preferences']['secret_filter'])
 
     def test_daily_layout_is_vault_owned_independent_and_survives_profiles(self):

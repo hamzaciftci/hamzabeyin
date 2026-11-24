@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# HAMZABEYIN: these are upstream (avenoxai/avenoxbeyin) historical release packages, used only
+# as read-only "upgrade from" baselines in CI. Every existing install started from upstream, so
+# they are the right baselines; they are never installed or trusted by the fork updater. If the
+# upstream assets ever disappear, mirror them to a fork release and pass that URL as $1.
 base_url="${1:-https://github.com/avenoxai/avenoxbeyin/releases/download}"
 base_url="${base_url%/}"
 mkdir -p baseline

@@ -35,6 +35,8 @@ class SecretFilterTest(unittest.TestCase):
             self.assertEqual(redact(text, self.state), (text, 0))
 
     def test_default_off_preserves_text(self):
+        # HAMZABEYIN: the fork's default is on (HB-03); upstream's off path is now an explicit choice.
+        save(self.vault, {'secret_filter': False})
         result = self.engine.note_create('notes/default.md', 'Demo '+self.token)
         self.assertEqual(result['secrets_redacted'], 0)
         self.assertIn(self.token, (self.vault/'notes/default.md').read_text())

@@ -26,12 +26,17 @@ import base64
 import calendar
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+# HAMZABEYIN: HB-14 PowerShell treats U+2018/U+2019/U+201A/U+201B as single quotes too.
+def _ps_quote(value):
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", str(value)) + "'"
+
 
 RECORD_FILE = 'scheduled-check.json'
 LOCK_FILE = 'scheduled-check.lock'
@@ -161,7 +166,7 @@ def _encoded(script, *arguments):
         if not value.isascii() or not value.isprintable():
             # Outside printable ASCII PowerShell also reads typographic quotes as quote marks.
             raise ValueError('notification text must be printable ASCII')
-    literals = ' '.join("'" + value.replace("'", "''") + "'" for value in arguments)
+    literals = ' '.join(_ps_quote(value) for value in arguments)
     command = '& {\n' + script + '} ' + literals + '\nexit $LASTEXITCODE'
     return base64.b64encode(command.encode('utf-16le')).decode('ascii')
 

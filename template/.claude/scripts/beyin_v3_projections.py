@@ -212,7 +212,8 @@ def _within(bound, stamp, day, lower):
     return bound <= value if lower else value <= bound
 
 
-def recent_receipts(db, days=7, limit=20, today=None, vault=None, since=None, until=None):
+def recent_receipts(db, days=7, limit=20, today=None, vault=None, since=None, until=None,
+                    keep=None, redact=None, label=None):  # HAMZABEYIN: firm gate (beyin_v3_kapsam.receipt_view)
     """A bounded, source-linked activity view; summaries remain agent claims.
 
     With a vault, receipts whose own source file is gone are omitted, and refs that no longer
@@ -268,6 +269,8 @@ def recent_receipts(db, days=7, limit=20, today=None, vault=None, since=None, un
             continue
         if ident in withheld:
             continue
+        if keep is not None and not keep(db, event):  # HAMZABEYIN: another strict firm's receipt
+            continue
         source = 'receipts/' + hashlib.sha256(ident.encode()).hexdigest() + '.md'
         matches.append((stamp, ident, source, event, day))
     missing_sources = 0
@@ -299,6 +302,10 @@ def recent_receipts(db, days=7, limit=20, today=None, vault=None, since=None, un
                 'source': source, 'refs': kept}
         if private:
             item['summary_withheld'] = True
+        elif redact is not None:
+            item['summary'] = redact(item['summary'])  # HAMZABEYIN: drop lines linking a hidden firm
+        if label is not None:
+            item['firma'] = label(db, event)  # HAMZABEYIN: the receipt's firm for the panel badge
         if isinstance(event.get('links'), list) and event['links']:
             item['links'] = [link for link in event['links'] if isinstance(link, str)]
         if day is not None:

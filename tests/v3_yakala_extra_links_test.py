@@ -1,6 +1,7 @@
 """#486: a local or private extra link is kept as a reference; the capture is not cancelled."""
 from email.message import Message
 import io
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -74,7 +75,13 @@ class LocalExtraLinkTest(unittest.TestCase):
         self.assertEqual(engine.sync()['status'], 'succeeded')
         self.assertEqual(engine.store.retrieve('Yerel ag kanaryasi sentetik')['records'], [])
         private = engine.store.retrieve('Yerel ag kanaryasi sentetik', audience='private')['records']
-        self.assertEqual(len(private), 1)
+        # HAMZABEYIN (HB-04): a capture card is `trust: untrusted`, so even the private audience
+        # gets no automatic copy of it; the indexed row still carries both markers.
+        self.assertEqual(private, [])
+        with engine.store._connect() as db:
+            rows = [json.loads(row[0]) for row in db.execute('SELECT payload FROM records')]
+        card_rows = [row for row in rows if 'Yerel ag kanaryasi sentetik' in row.get('text', '')]
+        self.assertEqual([(row['visibility'], row['trust']) for row in card_rows], [('private', 'untrusted')])
 
     def test_a_local_link_on_a_recapture_makes_the_existing_card_private(self):
         first = yakala.capture(self.vault, url='https://example.com/makale')

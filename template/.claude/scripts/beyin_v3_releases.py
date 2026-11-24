@@ -18,12 +18,16 @@ import urllib.parse
 import urllib.request
 sys.dont_write_bytecode = True
 
-OFFICIAL = 'https://api.github.com/repos/avenoxai/avenoxbeyin/releases/latest'
-WEB = 'https://github.com/avenoxai/avenoxbeyin/releases/'
-# Exact official repository slugs. A GitHub rename (avenoxai/avenoxbeyin -> avenoxai/beyin)
-# keeps the old API URL working through a redirect, but the API then reports asset URLs under
-# the new name. Both names are accepted, nothing broader: the old name must never be recreated.
-OFFICIAL_WEBS = tuple('https://github.com/' + slug + '/releases/' for slug in ('avenoxai/avenoxbeyin', 'avenoxai/beyin'))
+# HAMZABEYIN: the update channel is the fork only. One constant, deliberately NOT overridable
+# from the environment (an env override would be a redirect-attack vector). Upstream slugs are
+# not trusted: an upstream release must never be installed over the fork silently.
+# tests/v3_hb_fork_guard_test.py turns CI red if an upstream merge reverts this block.
+RELEASE_REPO = 'hamzaciftci/hamzabeyin'
+OFFICIAL = 'https://api.github.com/repos/' + RELEASE_REPO + '/releases/latest'
+WEB = 'https://github.com/' + RELEASE_REPO + '/releases/'
+# Exact trusted repository slugs, nothing broader.
+OFFICIAL_WEBS = (WEB,)
+USER_AGENT = 'hamzabeyin-updater'
 MAX_PACKAGE = 32 * 1024 * 1024
 DAY = 86400
 FRESH = 7 * DAY
@@ -59,7 +63,7 @@ class OfficialRedirect(urllib.request.HTTPRedirectHandler):
 
 def request_bytes(url, limit, etag=None):
     headers = {'Accept': 'application/vnd.github+json' if url == OFFICIAL else 'application/octet-stream',
-               'User-Agent': 'avenoxbeyin-updater'}
+               'User-Agent': USER_AGENT}
     if etag:
         headers['If-None-Match'] = etag
     request = urllib.request.Request(safe_url(url), headers=headers)

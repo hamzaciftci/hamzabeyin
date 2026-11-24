@@ -109,6 +109,19 @@ def _visible(record):
             record.get('trusted') is not False and record.get('status') != 'untrusted' and record.get('kind') != 'untrusted')
 
 
+def _kapsam_scope(vault, project_name, state=None):
+    """HAMZABEYIN: firm scope of an external project (beyin_v3_kapsam); None without a registry.
+    The bridge never shows all firms; any failure gives the fail-closed scope."""
+    try:
+        import beyin_v3_kapsam
+    except ModuleNotFoundError:
+        return None
+    try:
+        return beyin_v3_kapsam.vault_scope(vault, project=project_name or None, state_dir=state)
+    except Exception:
+        return beyin_v3_kapsam.Scope(None, None, closed=True, lastgood=beyin_v3_kapsam.last_good(state))
+
+
 def _fresh(vault, record):
     """Indexed source still exists inside the vault and matches the indexed hash."""
     from beyin_v3_hygiene import sensitive_source
@@ -171,6 +184,7 @@ def project_context(vault, state, project_id, project_name, budget=1200, today_i
         return ''
     # Short read-only timeout: a busy worker must not push SessionStart past the host limit.
     db = sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True, timeout=1)
+    kapsam = _kapsam_scope(vault, project_name, state)  # HAMZABEYIN: firm isolation (MIMARI.md 3.4)
     try:
         db.execute('PRAGMA query_only=ON')
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -179,9 +193,11 @@ def project_context(vault, state, project_id, project_name, budget=1200, today_i
             cols = {row[1] for row in db.execute('PRAGMA table_info(receipt_checkpoints)')}
             sessions = ({row[0] for row in db.execute('SELECT session FROM receipt_checkpoints WHERE project_id=?', (project_id,))}
                         if 'project_id' in cols else set())
-            found = next(latest_receipts(db, vault, sessions), None) if sessions else None
+            found = next((item for item in latest_receipts(db, vault, sessions)
+                          if kapsam is None or kapsam.receipt_ok(db, item[1])), None) if sessions else None  # HAMZABEYIN
             if found:
-                summary = _one_line(found[1]['summary'], 600)
+                summary = _one_line(found[1]['summary'] if kapsam is None else
+                                    kapsam.redact_text(found[1]['summary']), 600)  # HAMZABEYIN
         current, other_due = [], 0
         wanted = (project_name or '').strip().casefold()
         if 'records' in tables:
@@ -191,7 +207,7 @@ def project_context(vault, state, project_id, project_name, budget=1200, today_i
                     record = json.loads(payload)
                 except ValueError:
                     continue
-                if isinstance(record, dict) and _visible(record):
+                if isinstance(record, dict) and _visible(record) and (kapsam is None or kapsam(record)):  # HAMZABEYIN
                     records.append(record)
             from beyin_v3 import _status_word, resolve_supersedes  # ids, paths and [[links]] alike (#201)
             superseded = resolve_supersedes(records)[0]
@@ -268,7 +284,8 @@ def shell_command(argv):
         raise ValueError('Unsupported command path')
     if os.name != 'nt':
         return shlex.join(map(str, argv))
-    script = '& ' + ' '.join("'" + str(v).replace("'", "''") + "'" for v in argv) + '; exit $LASTEXITCODE'
+    # HAMZABEYIN: HB-14 PowerShell treats U+2018/U+2019/U+201A/U+201B as single quotes too.
+    script = '& ' + ' '.join("'" + re.sub("(['‘’‚‛])", r"\1\1", str(v)) + "'" for v in argv) + '; exit $LASTEXITCODE'
     encoded = base64.b64encode(script.encode('utf-16le')).decode()
     system = Path(os.environ.get('SYSTEMROOT') or os.environ.get('WINDIR') or r'C:\Windows')
     launcher = str(system / 'System32/WindowsPowerShell/v1.0/powershell.exe').replace('\\', '/')
@@ -1380,7 +1397,7 @@ def _main(argv=None):
         payload['conversationId'] = payload['session_id']
         session = hashlib.sha256(payload['session_id'].encode()).hexdigest()[:24]
         cli = [sys.executable, str(vault / 'beyin.py')]
-        command = ('& ' + ' '.join("'" + v.replace("'", "''") + "'" for v in cli)
+        command = ('& ' + ' '.join("'" + re.sub("(['‘’‚‛])", r"\1\1", v) + "'" for v in cli)  # HAMZABEYIN: HB-14
                    if os.name == 'nt' else shlex.join(cli))
         from beyin_v3_hook import main as hook_main, output_context, receipt_reminder
         if event == EDIT_EVENT:

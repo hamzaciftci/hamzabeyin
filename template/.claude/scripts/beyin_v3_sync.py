@@ -291,6 +291,24 @@ def render(metadata, body):
     return '---\n' + json.dumps(metadata, ensure_ascii=False, indent=2) + '\n---\n' + body
 
 
+def _hb_receipt_stamp(engine, refs):
+    """HAMZABEYIN: write-time firm stamp of a new receipt (beyin_v3_kapsam.receipt_stamp), from its
+    refs or the writing command's working directory; {} without a registry (upstream bytes)."""
+    if not (engine.root / '.hamzabeyin.json').exists():
+        return {}
+    try:
+        import beyin_v3_kapsam
+    except ModuleNotFoundError:
+        return {}
+    try:
+        with engine.store._connect() as db:
+            stamp = beyin_v3_kapsam.receipt_stamp(engine.root, engine.state, refs, db=db, cwd=Path.cwd())
+    except Exception:
+        return {}
+    return {key: value for key, value in (stamp or {}).items()
+            if key in ('firma', 'project') and isinstance(value, str) and value.strip()}
+
+
 def _receipt_harness(event):
     """Receipt source fields naming the client; RECEIPT_CLIENTS persist as manual + client (#385).
 
@@ -1089,6 +1107,9 @@ class SyncEngine:
             if not isinstance(session, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', session):
                 raise ValueError('invalid receipt session')
             event['session'] = session
+        for key in ('firma', 'project'):  # HAMZABEYIN: write-time firm stamp (beyin_v3_kapsam.receipt_stamp)
+            if isinstance(metadata.get(key), str) and metadata[key].strip():
+                event[key] = metadata[key]
         return event
 
     def _scan_receipts(self, db):
@@ -1492,7 +1513,9 @@ class SyncEngine:
         if text.lstrip().startswith('---'):
             raise ValueError('text must be body only; put frontmatter fields in metadata')
         validate_source_name(source)
-        if not source.startswith(('notes/', 'knowledge/')) or not source.endswith('.md'):
+        # HAMZABEYIN: `beyin.py hb` kayit kokleri (karar/fikir/arastirma/otomasyon/firma), ayni yazma yolu.
+        if not source.startswith(('notes/', 'knowledge/', 'kararlar/', 'fikirler/', 'arastirmalar/', 'otomasyonlar/',
+                                  'firmalar/')) or not source.endswith('.md'):
             raise ValueError('new semantic notes belong under notes/ or knowledge/')
         self._refuse_excluded(source)
         metadata = dict(metadata or {})
@@ -1682,6 +1705,7 @@ class SyncEngine:
         event = {'event_id': event_id, 'summary': summary, 'refs': refs, 'harness': harness, 'created_at': datetime.now(timezone.utc).isoformat()}
         if links:
             event['links'] = links
+        event.update(_hb_receipt_stamp(self, refs))  # HAMZABEYIN: firma/project stamp (MIMARI 3.4)
         if session is not None:
             if not isinstance(session, str) or not re.fullmatch(r'[a-zA-Z0-9_-]{1,64}', session):
                 raise ValueError('invalid receipt session')
@@ -1710,6 +1734,9 @@ class SyncEngine:
                 receipt_metadata['created_at'] = event['created_at']
             if event.get('session'):
                 receipt_metadata['session'] = event['session']
+            for key in ('firma', 'project'):  # HAMZABEYIN: the firm stamp travels with the source
+                if isinstance(event.get(key), str) and event[key]:
+                    receipt_metadata[key] = event[key]
             content = render(receipt_metadata, summary + '\n')
             path = self._path(source)
             if path.exists():

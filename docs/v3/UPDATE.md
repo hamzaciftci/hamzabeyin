@@ -2,9 +2,11 @@
 
 Vault içindeki `beyin.py` tek giriş noktasıdır. Komutları vault klasöründe çalıştır. Aşağıdaki örneklerde macOS/Linux için `python3` kullanılır; Windows'ta bunun yerine `py -3` yazılır. Python 3.11+ gerekir.
 
+> **HamzaBeyin notu:** Bu belge [avenoxai/avenoxbeyin](https://github.com/avenoxai/avenoxbeyin) (MIT) belgesinden gelir. Bu fork'ta kurulum ve güncelleme kaynağı yalnız `hamzaciftci/hamzabeyin` release'leridir; upstream release'leri updater tarafından reddedilir. Upstream'den fork'a ilk geçiş ve merge süreci: [GUNCELLEME.md](../hamzabeyin/GUNCELLEME.md).
+
 ## Git kullanmadan ilk kurulum
 
-[Son kararlı release sayfasından](https://github.com/avenoxai/avenoxbeyin/releases/latest) `beyin-v3-X.Y.Z.zip` paketini indirip aç (`X.Y.Z` sayfadaki sürüm numarasıdır). Paket ve minimum gereksinimler sürüm sayfasında belirtilir. GitHub'ın otomatik kaynak arşivi ile ürün paketi farklıdır.
+[Son kararlı release sayfasından](https://github.com/hamzaciftci/hamzabeyin/releases/latest) `beyin-v3-X.Y.Z.zip` paketini indirip aç (`X.Y.Z` sayfadaki sürüm numarasıdır). Paket ve minimum gereksinimler sürüm sayfasında belirtilir. GitHub'ın otomatik kaynak arşivi ile ürün paketi farklıdır.
 
 Bir vault klasörü seç veya oluştur. Açılan paketin içinde:
 
@@ -36,7 +38,7 @@ Tamamlanmamış bir güncelleme veya geri alma varsa `doctor`, `update --check` 
 
 `update --check` resmi stable release'i inceler ve paketi geçici alanda doğrular. Vault ve mevcut runtime dosyalarını değiştirmez. Paket verilmezse ağ erişimi gerekir. `update` aynı doğrulamadan sonra yeni sürümü uygular. Aynı sürüme ikinci güncelleme no-op'tur; sayısal sürüm sırası kullanılır. Eski bir paketi yükleyerek downgrade yapılmaz; geri dönüş için `rollback` kullanılır.
 
-Varsayılan indirme kaynağı `avenoxai/avenoxbeyin` deposunun resmi GitHub stable release'idir. Preview, hareket eden geliştirme dalı veya üçüncü taraf paket kaynağı otomatik seçilmez. Stable release ya da beklenen ZIP yoksa bunu hata olarak bildirir; yayın varmış gibi sonuç vermez.
+Varsayılan ve tek indirme kaynağı `hamzaciftci/hamzabeyin` deposunun GitHub stable release'idir (kaynak kodda `beyin_v3_releases.RELEASE_REPO` sabitidir, ortam değişkeniyle değiştirilemez). Upstream `avenoxai/avenoxbeyin` release'leri kabul edilmez. Preview, hareket eden geliştirme dalı veya üçüncü taraf paket kaynağı otomatik seçilmez. Stable release ya da beklenen ZIP yoksa bunu hata olarak bildirir; yayın varmış gibi sonuç vermez.
 
 Yerel, önceden indirilmiş ZIP ile ağ gerekmez:
 
@@ -246,7 +248,7 @@ V3.2.1 için hazırlanan paket biçimi bu eski doğrulayıcıyla uyumludur; stab
 olarak yayımlandıktan sonra normal `update` yeterlidir. Henüz yayımlanmamış
 bir düzeltmenin kurulu olduğunu varsayma. Mevcut V3.2.0'a hemen geçmek için:
 
-1. [Resmi V3.2.0 sayfasından](https://github.com/avenoxai/avenoxbeyin/releases/tag/v3.2.0)
+1. [Upstream'in tarihsel V3.2.0 sayfasından](https://github.com/avenoxai/avenoxbeyin/releases/tag/v3.2.0)
    `beyin-v3-3.2.0.zip` ve yanındaki `.sha256` dosyasını indir. ZIP'i açmadan
    ve içindeki kodu çalıştırmadan önce SHA-256 değerini karşılaştır. macOS/Linux
    için `shasum -a 256 beyin-v3-3.2.0.zip`, Windows için

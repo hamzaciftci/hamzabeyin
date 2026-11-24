@@ -1132,6 +1132,18 @@ def _path_redirected(path):
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_reparse_tag", 0))
 
 
+class _KapsamFailClosed:
+    """HAMZABEYIN: fail-closed firm gate when beyin_v3_kapsam cannot load but a registry exists."""
+
+    def __call__(self, record):
+        source = str(record.get("source", "")).replace("\\", "/").casefold()
+        return record.get("firma") in (None, "", []) and not source.startswith("firmalar/")
+
+    @staticmethod
+    def redact(record):
+        return record
+
+
 class MemoryStore:
     def __init__(self, state_dir, vault_root, read_only=False, busy_timeout=10):
         self.read_only = bool(read_only)
@@ -1360,7 +1372,7 @@ class MemoryStore:
             db.execute("INSERT INTO events(event_type,record_id,revision,record) VALUES ('update',?,?,?)", (id, record["revision"], _json(record)))
         return record
 
-    def history(self, record_id, audience="internal"):
+    def history(self, record_id, audience="internal", firma=None, all_firms=False):  # HAMZABEYIN: firm gate kwargs
         """Source-verified immutable snapshots, ordered by global event sequence.
 
         Databases created before events were added have no invented prehistory.
@@ -1393,6 +1405,9 @@ class MemoryStore:
                 boundary.get("trusted") is False or boundary.get("status") == "untrusted" or
                 boundary.get("kind") == "untrusted"):
             return []
+        kapsam = self._kapsam_gate(None, firma, all_firms)  # HAMZABEYIN: firm isolation (MIMARI.md 3.4)
+        if kapsam is not None and not kapsam(boundary):
+            return []
         if current:
             try:
                 source = self._source(boundary.get("source"))
@@ -1404,6 +1419,7 @@ class MemoryStore:
         return [{"sequence": row[0], "event_type": row[1], "record_id": row[2], "revision": row[3],
                  "record": dict(record, remote_allowed=False) if boundary.get('remote_allowed') is False else record}
                 for row in rows if (record := json.loads(row[4])).get("visibility") in allowed and
+                (kapsam is None or kapsam(record)) and  # HAMZABEYIN
                 row[0] > quarantined.get(record.get("source"), 0) and
                 record.get("trust") != "untrusted" and record.get("trusted") is not False and
                 record.get("status") != "untrusted" and record.get("kind") != "untrusted"]
@@ -1438,12 +1454,14 @@ class MemoryStore:
             db.execute("INSERT OR IGNORE INTO receipts VALUES (?,?)", (event_id, payload))
         return dict(event, id=event_id, status="succeeded")
 
-    def retrieve(self, query, project=None, audience="internal", statuses=None, limit=5, budget_chars=8000, strict=False, today=None, explicit=False):
+    def retrieve(self, query, project=None, audience="internal", statuses=None, limit=5, budget_chars=8000, strict=False, today=None, explicit=False,
+                 firma=None, all_firms=False):  # HAMZABEYIN: firm gate kwargs (beyin_v3_kapsam)
         # explicit=True is the `beyin.py context` command: see the unscoped explicit rules below.
         return self._retrieve(query, project, audience, statuses, limit, budget_chars, strict=strict, today=today,
-                              explicit=explicit)
+                              explicit=explicit, firma=firma, all_firms=all_firms)
 
-    def candidates(self, query, project=None, audience="internal", statuses=None, limit=32, strict=False, today=None):
+    def candidates(self, query, project=None, audience="internal", statuses=None, limit=32, strict=False, today=None,
+                   firma=None, all_firms=False):  # HAMZABEYIN: firm gate kwargs
         """Bounded eligible candidates before any final context packing.
 
         Callers must build separately bounded provider cards and pack final output.
@@ -1452,14 +1470,17 @@ class MemoryStore:
         if type(limit) is not int or not 0 <= limit <= 128:
             raise ValueError("candidate limit must be 0..128")
         return self._retrieve(query, project, audience, statuses, limit, 0,
-                              strict=strict, candidate_only=True, today=today)
+                              strict=strict, candidate_only=True, today=today, firma=firma, all_firms=all_firms)
 
-    def snapshot_context(self, audience="internal", budget_chars=6000, limit=5, project=None, today=None):
+    def snapshot_context(self, audience="internal", budget_chars=6000, limit=5, project=None, today=None,
+                         firma=None, all_firms=False):  # HAMZABEYIN: firm gate kwargs
         """Explicit bounded current-state snapshot; normal empty queries abstain."""
         return self._retrieve("", project=project, audience=audience, statuses=("active", "waiting", "inbox"),
-                              limit=limit, budget_chars=budget_chars, snapshot=True, today=today)
+                              limit=limit, budget_chars=budget_chars, snapshot=True, today=today,
+                              firma=firma, all_firms=all_firms)
 
-    def due_tasks_context(self, audience="internal", budget_chars=1500, limit=5, project=None, today=None):
+    def due_tasks_context(self, audience="internal", budget_chars=1500, limit=5, project=None, today=None,
+                          firma=None, all_firms=False):  # HAMZABEYIN: firm gate kwargs
         """Bounded due task snapshot when ambient snapshot is skipped."""
         if audience not in ("public", "internal", "private"):
             raise ValueError("invalid audience")
@@ -1474,7 +1495,8 @@ class MemoryStore:
         if not records:
             return pack_context([], limit, budget_chars)
         superseded = self._superseded_ids()
-        eligible, stale_count = self._eligible(audience=audience, project=project, records=records)
+        eligible, stale_count = self._eligible(audience=audience, project=project, records=records,
+                                               firma=firma, all_firms=all_firms)  # HAMZABEYIN
         due_records = [r for r in eligible if r["id"] not in superseded]
         due_records.sort(key=lambda r: (str(r.get("due_at", ""))[:10], r.get("id", "")))
         return pack_context(due_records, limit, budget_chars, stale_count)
@@ -1514,6 +1536,7 @@ class MemoryStore:
         records = self._homepage_policy(records)
         candidates = {name: [] for name in source_names}
         stale_count = 0
+        kapsam = self._kapsam_gate()  # HAMZABEYIN: firm isolation for companion sources (MIMARI.md 3.5)
         for record in records:
             if sensitive_source(record.get("source")):
                 continue
@@ -1521,6 +1544,10 @@ class MemoryStore:
                     record.get("trusted") is False or record.get("status") == "untrusted" or
                     record.get("kind") == "untrusted" or _rejected_inference(record)):
                 continue
+            if kapsam is not None:  # HAMZABEYIN
+                if not kapsam(record):
+                    continue
+                record = kapsam.redact(record)
             source = record.get("source", "")
             if source_directory is not None and Path(source).parent.as_posix() != source_directory:
                 continue
@@ -1808,7 +1835,23 @@ class MemoryStore:
         from beyin_v3_homepages import project_records
         return project_records(self, records, self._records() if available is None else available)
 
-    def _eligible(self, audience="internal", project=None, rejected_only=False, records=None):
+    def _kapsam_gate(self, project=None, firma=None, all_firms=False, records=None):
+        """HAMZABEYIN: firm isolation gate (beyin_v3_kapsam, MIMARI.md 3.4); None keeps upstream behavior.
+
+        A missing module keeps upstream behavior; a module that fails to load while the registry
+        exists fails closed. An unknown explicit firma raises KapsamHatasi (a ValueError)."""
+        try:
+            if _MODULE_DIR not in sys.path:
+                sys.path.insert(0, _MODULE_DIR)
+            import beyin_v3_kapsam
+        except Exception as exc:
+            if isinstance(exc, ModuleNotFoundError) and exc.name == "beyin_v3_kapsam":
+                return None
+            return _KapsamFailClosed() if (self.vault_root / ".hamzabeyin.json").exists() else None
+        return beyin_v3_kapsam.store_gate(self, project=project, firma=firma, all_firms=all_firms, records=records)
+
+    def _eligible(self, audience="internal", project=None, rejected_only=False, records=None,
+                  firma=None, all_firms=False):  # HAMZABEYIN: firm gate kwargs
         """Visibility, trust, project and source-freshness gates shared by every retrieval path.
 
         rejected_only inverts the rejection gate alone, for rejected_matches: the same
@@ -1821,8 +1864,11 @@ class MemoryStore:
         if records is None:
             records = self._records()
             records = self._homepage_policy(records, records)
+            # HAMZABEYIN: the full index resolves wikilinks for firm redaction without a second read.
+            kapsam = self._kapsam_gate(project, firma, all_firms, records=lambda: records)
         else:
             records = self._homepage_policy(records)
+            kapsam = self._kapsam_gate(project, firma, all_firms)  # HAMZABEYIN
         allowed = {"public"} if audience == "public" else {"public", "internal"} if audience == "internal" else {"public", "internal", "private"}
         # Read only for an explicit project: the per-turn hook path passes none.
         scopes = read_project_scopes(self.vault_root) if project is not None else None
@@ -1833,6 +1879,8 @@ class MemoryStore:
             if sensitive_source(record.get("source")):
                 continue
             if record["visibility"] not in allowed or record.get("trust") == "untrusted" or record.get("trusted") is False or record.get("status") == "untrusted" or record.get("kind") == "untrusted" or _rejected_inference(record) != rejected_only:
+                continue
+            if kapsam is not None and not kapsam(record):  # HAMZABEYIN: firm isolation (MIMARI.md 3.4)
                 continue
             if project is not None:
                 if scopes is None:
@@ -1852,20 +1900,22 @@ class MemoryStore:
             except (ValueError, OSError):
                 stale_count += 1
                 continue
-            eligible.append(record)
+            eligible.append(kapsam.redact(record) if kapsam is not None else record)  # HAMZABEYIN: drop hidden-firm links
         return eligible, stale_count
 
     def _superseded_ids(self, records=None):
         """Ids retired by any trusted record, not only by the ones this reader may see (#201)."""
         return resolve_supersedes(self._records() if records is None else records)[0]
 
-    def _retrieve(self, query, project=None, audience="internal", statuses=None, limit=5, budget_chars=8000, snapshot=False, strict=False, candidate_only=False, today=None, explicit=False):
+    def _retrieve(self, query, project=None, audience="internal", statuses=None, limit=5, budget_chars=8000, snapshot=False, strict=False, candidate_only=False, today=None, explicit=False,
+                  firma=None, all_firms=False):  # HAMZABEYIN: firm gate kwargs
         if audience not in ("public", "internal", "private"):
             raise ValueError("invalid audience")
         if not isinstance(query, str) or type(limit) is not int or limit < 0 or type(budget_chars) is not int or budget_chars < 0:
             raise ValueError("invalid query or budget")
         records = self._records()
-        eligible, stale_count = self._eligible(audience, project, records=records)
+        eligible, stale_count = self._eligible(audience, project, records=records,
+                                               firma=firma, all_firms=all_firms)  # HAMZABEYIN
         superseded = self._superseded_ids(records)
         allowed_statuses = _allowed_statuses(statuses)
         if strict:

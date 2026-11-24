@@ -1,8 +1,13 @@
 """Native clickable wrappers around the single installed updater."""
 import os
+import re
 from pathlib import Path
 import shlex
 import sys
+# HAMZABEYIN: HB-14 PowerShell treats U+2018/U+2019/U+201A/U+201B as single quotes too.
+def _ps_quote(value):
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", str(value)) + "'"
+
 
 
 def _cmd_quote(value):
@@ -30,7 +35,7 @@ def plan_launchers(vault, state):
         # The update this file starts rewrites it, and cmd.exe resumes at the old byte
         # offset: changing this layout ends the first update before pause and exit /b.
         import base64
-        script = '& ' + ' '.join("'" + str(v).replace("'", "''") + "'" for v in [sys.executable, entry, 'update'])
+        script = '& ' + ' '.join(_ps_quote(v) for v in [sys.executable, entry, 'update'])
         script += '; exit $LASTEXITCODE'
         encoded = base64.b64encode(script.encode('utf-16le')).decode('ascii')
         system = os.environ.get('SYSTEMROOT') or os.environ.get('WINDIR') or r'C:\Windows'

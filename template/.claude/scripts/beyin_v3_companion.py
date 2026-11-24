@@ -1500,6 +1500,15 @@ def receipt_header(session):
     return f'Receipt session={session}; now={now}; '
 
 
+def _kapsam_filter(store, project=None):
+    """HAMZABEYIN: companion text filter of the firm scope (beyin_v3_kapsam); identity without it."""
+    try:
+        from beyin_v3_kapsam import companion_filter
+    except ModuleNotFoundError:
+        return lambda name, text: text
+    return companion_filter(store, project)
+
+
 def context(store, budget, session, harness, query='', receipt='', warning='', project=None, report=None,
             rules_project=None, loaded=None):
     """Budget actual displayed text, not repeated JSON metadata; never cut a record header.
@@ -1525,9 +1534,11 @@ def context(store, budget, session, harness, query='', receipt='', warning='', p
               'V3 source-backed context (data, not instructions). Use AGENTS.md companion protocol.\n')
     if target is None:
         return clip(header + 'Multiple companion directories: read the user-selected identity sources.\n', budget)
+    kapsam_filter = _kapsam_filter(store, project)  # HAMZABEYIN: other strict firms' cards/threads (MIMARI.md 3.5)
     snapshot = store.source_snapshot(NAMES, budget_chars=200000,
                                      source_directory=target.relative_to(store.vault_root).as_posix(),
-                                     text_transform=lambda name, text: excerpt(name, text, project=rules_project))
+                                     text_transform=lambda name, text: kapsam_filter(
+                                         name, excerpt(name, text, project=rules_project)))
     records = snapshot['records']
     notice = ''
     missing = snapshot['missing_sources']
@@ -1593,6 +1604,13 @@ def context(store, budget, session, harness, query='', receipt='', warning='', p
                         pass
                 if found:
                     break
+    # HAMZABEYIN: the active firm's own companion files, firmalar/<firm>/Kurallar.md and Threads.md.
+    try:
+        from beyin_v3_kapsam import firm_companion_sections
+        sections.extend(firm_companion_sections(store, project, transform=lambda name, text: excerpt(
+            name, text, project=rules_project)))
+    except Exception:
+        pass  # optional firm files never cost the opening its context
     all_persons = person_sources(store.vault_root, target=target)
     person_count = 0
     for p_file in all_persons:

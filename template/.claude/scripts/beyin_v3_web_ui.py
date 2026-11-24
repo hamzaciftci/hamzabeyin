@@ -290,6 +290,7 @@ APP_JS = r"""
   // --- receipt'ler --------------------------------------------------------
   function makbuzSatiri(m) {
     const bilgi = el('div', { class: 'ust-bilgi' }, el('span', { text: zaman(m.zaman) }));
+    if (m.firma) { bilgi.append(el('span', { text: (m.kati ? 'kilitli ' : '') + (m.firma_ad || m.firma) })); }  // HAMZABEYIN: firm badge
     (m.kaynaklar || []).slice(0, 6).forEach(function (k) { bilgi.append(el('span', { text: k })); });
     const gizli = m.gizlenen || {};
     if (gizli.private) { bilgi.append(el('span', { text: gizli.private + ' gizli kaynak gösterilmiyor' })); }
@@ -426,16 +427,34 @@ APP_JS = r"""
 
   // --- gezinme ------------------------------------------------------------
   const YUKLE = { kokpit: kokpit, gorevler: gorevler, 'gozden-gecir': gozgecir, arama: null, makbuzlar: makbuzlar, hafiza: hafiza };
+  let VARSAYILAN = 'kokpit';
+  // HAMZABEYIN: a same-origin plugin script (/merkez.js) reuses these helpers and adds views; #ad/parca passes parca on.
+  window.BeyinWeb = Object.freeze({ api: api, el: el, bosalt: bosalt, bildir: bildir, zaman: zaman, saltOkunur: SALT_OKUNUR,
+    gorunumEkle: function (ad, baslik, yukle, secenek) {
+      secenek = secenek || {};
+      if (!/^[a-z][a-z0-9-]*$/.test(ad) || ad in YUKLE) { return null; }
+      const bolum = el('section', { id: 'gorunum-' + ad, class: 'gorunum', hidden: true });
+      document.querySelector('main').append(bolum);
+      if (!secenek.gizli) {
+        const bag = el('a', { href: '#' + ad, text: baslik }); bag.dataset.gorunum = ad;
+        const nav = document.querySelector('.yan nav');
+        if (secenek.ilk) { nav.prepend(bag); } else { nav.append(bag); }
+      }
+      YUKLE[ad] = yukle;
+      if (secenek.ilk) { VARSAYILAN = ad; }
+      return bolum;
+    } });
   function goster() {
-    let ad = window.location.hash.replace('#', '');
-    if (!(ad in YUKLE)) { ad = 'kokpit'; }
+    const parca = window.location.hash.replace('#', '').split('/');
+    let ad = parca[0];
+    if (!(ad in YUKLE)) { ad = VARSAYILAN; }
     if (ad !== 'gozden-gecir') {
       sonGozdenYukleme += 1;
       sonGozdenOnizleme += 1;
     }
     document.querySelectorAll('.gorunum').forEach(function (g) { g.hidden = g.id !== 'gorunum-' + ad; });
     document.querySelectorAll('.yan nav a').forEach(function (a) { a.classList.toggle('secili', a.dataset.gorunum === ad); });
-    if (YUKLE[ad]) { YUKLE[ad]().catch(function (error) { bildir(error.message, true); }); }
+    if (YUKLE[ad]) { YUKLE[ad](parca.slice(1)).catch(function (error) { bildir(error.message, true); }); }
   }
   async function esitle() {
     const dugme = $('esitle'); dugme.disabled = true;
@@ -494,7 +513,7 @@ _INDEX = """<!DOCTYPE html>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/app.css">
 <script src="/app.js" defer></script>
-</head>
+{extra_head}</head>
 <body>
 <div class="kabuk">
   <aside class="yan">
@@ -608,8 +627,11 @@ _UNLOCK = """<!DOCTYPE html>
 """
 
 
-def index_page(csrf, read_only):
-    return _INDEX.format(csrf=html.escape(csrf, quote=True), read_only='1' if read_only else '0')
+def index_page(csrf, read_only, extra=()):
+    # HAMZABEYIN: same-origin plugin assets after app.js (CSP 'self'; deferred, so they run in this order).
+    head = ''.join(('<link rel="stylesheet" href="{0}">\n' if path.endswith('.css') else '<script src="{0}" defer></script>\n')
+                   .format(html.escape(path, quote=True)) for path in extra)
+    return _INDEX.format(csrf=html.escape(csrf, quote=True), read_only='1' if read_only else '0', extra_head=head)
 
 
 def unlock_page(failed):

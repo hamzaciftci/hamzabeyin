@@ -50,6 +50,64 @@ def _slugify(text: str, max_length: int = 40) -> str:
     return text[:max_length].strip('-') or 'not'
 
 
+# HAMZABEYIN: project/firm ids use the registry's rule; an invalid id refuses the capture (400).
+SCOPE_ID = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
+
+
+def _scope_value(data, *names):
+    for name in names:
+        value = data.get(name)
+        if value is None or (isinstance(value, str) and not value.strip()):
+            continue
+        if not isinstance(value, str) or not SCOPE_ID.fullmatch(value.strip()):
+            raise ValueError(f"Invalid {names[0]} id; use lowercase letters, digits and dashes (max 64)")
+        return value.strip()
+    return None
+
+
+def _scope(vault: Path, data: dict) -> tuple[str | None, str | None]:
+    project = _scope_value(data, "project", "proje")
+    firma = _scope_value(data, "firma", "firm")
+    if project:
+        try:
+            import beyin_v3_kapsam as kapsam
+            owner = kapsam.firm_of_project(kapsam.load_registry(vault), project)
+        except Exception:  # optional helper; a damaged registry is the core gate's concern
+            owner = None
+        if isinstance(owner, str) and SCOPE_ID.fullmatch(owner):
+            if firma and firma != owner:
+                raise ValueError("project belongs to another firm in the registry")
+            firma = firma or owner
+    return project, firma
+
+
+def _privacy(vault: Path, values: list[str]) -> tuple[list[str], int]:
+    """HAMZABEYIN (HB-03): mask secrets, Turkish personal data and e-mail when the vault's
+    secret_filter is on (the fork default). Without the runtime modules nothing is masked."""
+    try:
+        from beyin_v3_preferences import read as read_preferences
+        from beyin_v3_secrets import redact
+    except ImportError:
+        return values, 0
+    try:
+        enabled = read_preferences(vault)["secret_filter"]
+    except (ValueError, OSError):
+        enabled = True
+    if not enabled:
+        return values, 0
+    try:
+        from beyin_v3_yakala import resolve_state
+        state = resolve_state(vault)
+    except Exception:
+        state = vault / ".beyin-ingest-no-state"  # only secret-patterns.txt is read from it
+    filtered, total = [], 0
+    for value in values:
+        value, count = redact(value, state, email=True) if value else (value, 0)
+        filtered.append(value)
+        total += count
+    return filtered, total
+
+
 def save_capture(vault: Path, data: dict | str, now: datetime | None = None) -> tuple[Path, int]:
     """Save an incoming capture append-only into vault inbox."""
     vault = Path(vault).resolve()
@@ -75,6 +133,8 @@ def save_capture(vault: Path, data: dict | str, now: datetime | None = None) -> 
         url = data.get("url")
         tags = data.get("tags") or ["mobil", "yakalama"]
         source = data.get("source") or "mobile-ingest"
+    project, firma = _scope(vault, data) if isinstance(data, dict) else (None, None)
+    (text, title), masked = _privacy(vault, [text, title])
 
     slug = _slugify(title)
     filename = f"{stamp}-{slug}.md"
@@ -86,6 +146,12 @@ def save_capture(vault: Path, data: dict | str, now: datetime | None = None) -> 
         "untrusted: true",
         "trust: untrusted",
     ]
+    if project:
+        lines.append(f"project: {_clean_yaml_str(project)}")
+    if firma:
+        lines.append(f"firma: {_clean_yaml_str(firma)}")
+    if masked:
+        lines.append(f"maskelenen: {masked}")
     if url:
         lines.append(f"url: {_clean_yaml_str(url)}")
     if tags:

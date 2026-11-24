@@ -15,7 +15,8 @@ import tempfile
 import time
 import zipfile
 
-OFFICIAL = 'https://api.github.com/repos/avenoxai/avenoxbeyin/releases/latest'
+# HAMZABEYIN: the dead OFFICIAL release-URL constant was removed here; beyin_v3_releases.fetch_metadata
+# (RELEASE_REPO, locked by tests/v3_hb_fork_guard_test.py) is the only release source.
 MAX_PACKAGE = 32 * 1024 * 1024
 # Managed hook definitions whose change asks the client for a trust review (beyin_entry.TRUST_REVIEW).
 HOOK_FILES = ('.claude/settings.local.json', '.codex/hooks.json', '.agents/hooks.json', '.kiro/hooks/beyin-v3.json')

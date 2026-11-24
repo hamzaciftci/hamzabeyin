@@ -545,10 +545,10 @@ class OfflineUpdateTest(unittest.TestCase):
                 'release_id': 1,
                 'version': '3.0.0',
                 'published_at': '2026-09-01T00:00:00Z',
-                'release_url': 'https://github.com/avenoxai/avenoxbeyin/releases/tag/v3.0.0',
+                'release_url': 'https://github.com/hamzaciftci/hamzabeyin/releases/tag/v3.0.0',
                 'asset_id': 1,
                 'asset_name': 'beyin-v3-3.0.0.zip',
-                'asset_url': 'https://github.com/avenoxai/avenoxbeyin/releases/download/v3.0.0/beyin-v3-3.0.0.zip',
+                'asset_url': 'https://github.com/hamzaciftci/hamzabeyin/releases/download/v3.0.0/beyin-v3-3.0.0.zip',
                 'asset_size': 1000,
                 'asset_sha256': '00' * 32,
                 'checksum_url': None,
@@ -566,10 +566,10 @@ class OfflineUpdateTest(unittest.TestCase):
             'release_id': 2,
             'version': '3.0.1',
             'published_at': '2026-09-10T00:00:00Z',
-            'release_url': 'https://github.com/avenoxai/avenoxbeyin/releases/tag/v3.0.1',
+            'release_url': 'https://github.com/hamzaciftci/hamzabeyin/releases/tag/v3.0.1',
             'asset_id': 2,
             'asset_name': 'beyin-v3-3.0.1.zip',
-            'asset_url': 'https://github.com/avenoxai/avenoxbeyin/releases/download/v3.0.1/beyin-v3-3.0.1.zip',
+            'asset_url': 'https://github.com/hamzaciftci/hamzabeyin/releases/download/v3.0.1/beyin-v3-3.0.1.zip',
             'asset_size': 1000,
             'asset_sha256': '11' * 32,
             'checksum_url': None,
@@ -588,9 +588,9 @@ class OfflineUpdateTest(unittest.TestCase):
         self.module.update(self.vault, self.state, self.package)
         stamped = (self.vault / '.beyin-version').stat().st_mtime
         release = {'release_id': 1, 'version': '3.0.0', 'published_at': '2026-09-01T00:00:00Z',
-                   'release_url': 'https://github.com/avenoxai/avenoxbeyin/releases/tag/v3.0.0',
+                   'release_url': 'https://github.com/hamzaciftci/hamzabeyin/releases/tag/v3.0.0',
                    'asset_id': 1, 'asset_name': 'beyin-v3-3.0.0.zip',
-                   'asset_url': 'https://github.com/avenoxai/avenoxbeyin/releases/download/v3.0.0/beyin-v3-3.0.0.zip',
+                   'asset_url': 'https://github.com/hamzaciftci/hamzabeyin/releases/download/v3.0.0/beyin-v3-3.0.0.zip',
                    'asset_size': 1000, 'asset_sha256': '00' * 32, 'checksum_url': None}
         cache = self.state / 'release-cache.json'
         def doctor():

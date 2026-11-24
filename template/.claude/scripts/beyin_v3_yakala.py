@@ -929,15 +929,198 @@ def _capture_ids(meta):
     return [item for item in value if isinstance(item, str) and re.fullmatch(r'[a-f0-9]{32}', item)] if isinstance(value, list) else []
 
 
-def capture(vault, url=None, text=None, files=(), why='', app=None, title=None, tool='masaustu', state=None, capture_id=None, extra_urls=()):
+# ---------------------------------------------------------------- HAMZABEYIN: scope, trust, privacy
+# A capture card holds text from outside: a page title, a selection, a clipped page. It is marked
+# `trust: untrusted` so the core context gate (MemoryStore._eligible) never hands it to a turn as
+# automatic context (HB-04). The knowledge note the owner or agent writes from it stays trusted;
+# Yakala only adds its project/firm to that note, never a trust value.
+CARD_TRUST = 'untrusted'
+SCOPE_ID = re.compile(r'[a-z0-9][a-z0-9-]{0,63}')
+SCOPE_FIELDS = (('project', 'proje'), ('firma', 'firma'))
+
+
+def _scope_id(value, name):
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError('Gecersiz ' + name + ' kimligi.')
+    value = value.strip()
+    if not value:
+        return None
+    if not SCOPE_ID.fullmatch(value):
+        raise ValueError('Gecersiz ' + name + ' kimligi: ' + value[:70] +
+                         ' (kucuk harf, rakam ve tire; harf ya da rakamla baslar; en cok 64 karakter).')
+    return value
+
+
+def _registry_firm(vault, project):
+    """The firm a project belongs to in .hamzabeyin.json, or None. Optional helper module."""
+    try:
+        import beyin_v3_kapsam as kapsam
+    except ImportError:
+        return None
+    try:
+        owner = kapsam.firm_of_project(kapsam.load_registry(Path(vault)), project)
+    except Exception:  # A damaged registry: the core gate fails closed on its own; no guess here.
+        return None
+    return owner if isinstance(owner, str) and SCOPE_ID.fullmatch(owner) else None
+
+
+def capture_scope(vault, project=None, firma=None):
+    """Validated (project, firma). With only a project, the firm comes from the registry."""
+    project, firma = _scope_id(project, 'proje'), _scope_id(firma, 'firma')
+    if project:
+        owner = _registry_firm(vault, project)
+        if owner and firma and owner != firma:
+            raise ValueError('Proje ' + project + ' kayit defterinde ' + owner + ' firmasina bagli, --firma ' +
+                             firma + ' ile celisiyor.')
+        firma = firma or owner
+    return project, firma
+
+
+def _merge_scope(meta, project, firma):
+    """Add project/firma to card metadata; a different value already there is refused, not replaced."""
+    for (key, name), value in zip(SCOPE_FIELDS, (project, firma)):
+        current = meta.get(key)
+        if current not in (None, ''):
+            current = _scope_id(current, name)
+        if value and current and current != value:
+            raise ValueError('Kart zaten ' + name + ' ' + current + ' kapsaminda; ' + value + ' ile degistirilmedi.')
+        if value:
+            meta[key] = value
+
+
+def _privacy_modules(vault):
+    """beyin_v3_secrets and beyin_v3_preferences, also from the hotkey listener's state copy."""
+    try:
+        import beyin_v3_preferences as preferences
+        import beyin_v3_secrets as secrets_filter
+        return preferences, secrets_filter
+    except ImportError:
+        pass
+    # The listener runs a single-file copy outside the vault; the runtime lives in the vault.
+    scripts = Path(vault) / '.claude' / 'scripts'
+    if (scripts.is_dir() and not scripts.is_symlink() and (scripts / 'beyin_v3_secrets.py').is_file()
+            and str(scripts) not in sys.path):
+        sys.path.append(str(scripts))
+    try:
+        import beyin_v3_preferences as preferences
+        import beyin_v3_secrets as secrets_filter
+        return preferences, secrets_filter
+    except ImportError:
+        return None, None
+
+
+def _privacy_filter(vault, state):
+    """A redactor for capture text: secrets, Turkish personal data and e-mail (HB-03).
+
+    Returns None when the vault turned the filter off. `'missing'` when the filter module cannot
+    be loaded: the capture is still written (losing it is worse), and the card says so. An invalid
+    secret-patterns.txt raises, as for every other write path.
+    """
+    preferences, secrets_filter = _privacy_modules(vault)
+    if secrets_filter is None:
+        return 'missing'
+    try:
+        enabled = preferences.read(vault)['secret_filter']
+    except (ValueError, OSError):
+        enabled = True  # unreadable settings never switch the filter off
+    if not enabled:
+        return None
+    target = Path(state) if state else resolve_state(vault)
+
+    def apply(text):
+        if not text:
+            return text, 0
+        try:
+            return secrets_filter.redact(text, target, email=True)
+        except TypeError:  # an older runtime in the vault without the e-mail category
+            return secrets_filter.redact(text, target)
+    return apply
+
+
+def _filter_capture(vault, state, values):
+    """Redact each value; returns (values, count, meta) where meta records what happened."""
+    redactor = _privacy_filter(vault, state)
+    if redactor is None:
+        return values, 0, {}
+    if redactor == 'missing':
+        return values, 0, {'sir_suzgeci': 'calismadi'}
+    filtered, total = [], 0
+    for value in values:
+        value, count = redactor(value)
+        filtered.append(value)
+        total += count
+    return filtered, total, ({'maskelenen': total} if total else {})
+
+
+def _knowledge_scope(path, fields):
+    """Add project/firma to a knowledge note's frontmatter; never replaces another value.
+
+    JSON frontmatter is re-rendered, YAML gains lines before its closing marker, a note without
+    frontmatter gets a small YAML block. Returns a short status for the bitti result.
+    """
+    if path.suffix.lower() != '.md':
+        return 'md-degil'
+    try:
+        from beyin_v3_sync import parse, render
+    except ImportError:
+        return 'atlandi'
+    raw = path.read_bytes()
+    try:
+        text = raw.decode('utf-8')
+    except UnicodeDecodeError:
+        return 'okunamadi'
+    bom = '﻿' if text.startswith('﻿') else ''
+    text = text[len(bom):]
+    try:
+        metadata, body = parse(text)
+    except ValueError:
+        return 'okunamadi'
+    conflicts = sorted(key for key, value in fields.items() if metadata.get(key) not in (None, '', value))
+    if conflicts:
+        return 'cakisma: ' + ', '.join(conflicts)
+    missing = {key: value for key, value in fields.items() if metadata.get(key) in (None, '')}
+    if not missing:
+        return 'zaten'
+    newline = '\r\n' if '\r\n' in text else '\n'
+    lines = text.splitlines(keepends=True)
+    added = [key + ': ' + json.dumps(value, ensure_ascii=False) + newline for key, value in missing.items()]
+    if lines and lines[0].strip() == '---':
+        end = next(index for index in range(1, len(lines)) if lines[index].strip() == '---')
+        if ''.join(lines[1:end]).strip().startswith('{'):
+            updated = render(dict(metadata, **missing), body)
+        else:
+            # An empty `project:` line would become a duplicate key; drop it for the new value.
+            header = [line for line in lines[1:end]
+                      if not any(re.fullmatch(re.escape(key) + r':[ \t]*(?:null|""|\'\')?[ \t]*', line.rstrip('\r\n'))
+                                 for key in missing)]
+            updated = ''.join([lines[0]] + header + added + lines[end:])
+    else:
+        updated = '---' + newline + ''.join(added) + '---' + newline + text
+    try:
+        check, _ = parse(updated)
+    except ValueError:
+        return 'okunamadi'
+    if any(check.get(key) != value for key, value in fields.items()):
+        return 'okunamadi'
+    if path.read_bytes() != raw:
+        return 'degisti'
+    _atomic_text(path, bom + updated, '.yakala-bilgi-')
+    return 'eklendi'
+
+
+def capture(vault, url=None, text=None, files=(), why='', app=None, title=None, tool='masaustu', state=None, capture_id=None, extra_urls=(),
+            project=None, firma=None):
     if capture_id is not None and (not isinstance(capture_id, str) or not re.fullmatch(r'[a-f0-9]{32}', capture_id)):
         raise ValueError('Gecersiz yakalama kimligi.')
+    scope = capture_scope(vault, project, firma)  # HAMZABEYIN: validated before any write
     with _WindowsCommitLock(vault):
         if capture_id:
             for card in cards(vault, state):
                 if capture_id in _capture_ids(card['meta']):
                     return dict(status='ayni_yakalama', id=card['id'], path=card['path'].relative_to(vault).as_posix())
-        return _capture(vault, url, text, files, why, app, title, tool, state, capture_id, extra_urls)
+        return _capture(vault, url, text, files, why, app, title, tool, state, capture_id, extra_urls, scope)
 
 
 def _write_capture_card(path, meta, body, vault, copied):
@@ -953,7 +1136,8 @@ def _write_capture_card(path, meta, body, vault, copied):
         raise
 
 
-def _capture(vault, url=None, text=None, files=(), why='', app=None, title=None, tool='masaustu', state=None, capture_id=None, extra_urls=()):
+def _capture(vault, url=None, text=None, files=(), why='', app=None, title=None, tool='masaustu', state=None, capture_id=None, extra_urls=(),
+             scope=(None, None)):
     """Write one card; a repeated URL gains notes and explicitly selected attachments. No network."""
     vault = Path(vault)
     if os.name == 'nt' and not vault.is_dir():
@@ -973,6 +1157,8 @@ def _capture(vault, url=None, text=None, files=(), why='', app=None, title=None,
     files = [Path(f).expanduser() for f in files]
     if not (url or text or files):
         raise ValueError('Yakalanacak bir sey yok: URL, metin ya da dosya ver.')
+    # HAMZABEYIN (HB-03): mask secrets, Turkish personal data and e-mail before the card exists.
+    (text, why, title), masked, privacy = _filter_capture(vault, state, (text, why, title))
     folder = inbox(vault, state)
     folder.mkdir(parents=True, exist_ok=True)
     stamp = now()
@@ -1010,6 +1196,12 @@ def _capture(vault, url=None, text=None, files=(), why='', app=None, title=None,
                 if capture_id:
                     identifiers = _capture_ids(card['meta'])
                     card['meta']['yakalama_idleri'] = identifiers + [capture_id]
+                card['meta'].setdefault('trust', CARD_TRUST)  # HAMZABEYIN (HB-04)
+                _merge_scope(card['meta'], *scope)
+                if masked:
+                    card['meta']['maskelenen'] = int(card['meta'].get('maskelenen') or 0) + masked
+                elif privacy:
+                    card['meta'].update(privacy)
                 _write_capture_card(card['path'], card['meta'], body + addition, vault, copied)
                 return {'status': 'mevcut_karta_eklendi', 'id': card['id'], 'path': str(card['path'].relative_to(vault))}
     # A page with an attached picture stays a link card, so `isle` still fetches it.
@@ -1022,7 +1214,10 @@ def _capture(vault, url=None, text=None, files=(), why='', app=None, title=None,
     meta = {'tur': 'yakala', 'durum': 'bekliyor', 'kaynak_turu': kind, 'baslik': _first_line(title, 160),
             'url': url, 'yakalandi': stamp.isoformat(timespec='seconds'), 'arac': tool, 'uygulama': app,
             'visibility': 'private' if (kind in ('mail', 'metin', 'dosya') or text or files or local_urls or
-                                       any(kind_of(value) == 'mail' for value in extra_urls)) else 'internal'}
+                                       any(kind_of(value) == 'mail' for value in extra_urls)) else 'internal',
+            'trust': CARD_TRUST}  # HAMZABEYIN (HB-04): outside text is never automatic context
+    _merge_scope(meta, *scope)
+    meta.update(privacy)
     body = ['# ' + _first_line(title, 160), '', '## Neden', '', why or '_(not yok)_']
     if url:
         body += ['', '## Kaynak', '', url]
@@ -2128,6 +2323,7 @@ def process(vault, card_ids=None, allow_audio=True, retry=False, state=None):
         if local:
             entry['ek_urller_yerel'] = local  # references only: never fetched here, the skill says not to open them
         try:
+            meta.setdefault('trust', CARD_TRUST)  # HAMZABEYIN (HB-04): cards from older templates too
             if info.get('title') and (not meta.get('baslik') or str(meta.get('baslik')).startswith(('http://', 'https://'))):
                 body = re.sub(r'^# .*$', lambda _m: '# ' + _first_line(info['title'], 160), body, count=1, flags=re.M)
                 meta['baslik'] = entry['baslik'] = _first_line(info['title'], 160)
@@ -2199,22 +2395,43 @@ def process(vault, card_ids=None, allow_audio=True, retry=False, state=None):
             'araclar': {name: bool(path) for name, path in found.items()}}
 
 
-def finish(vault, card_id, sources=(), summary=None, state=None):
+def finish(vault, card_id, sources=(), summary=None, state=None, project=None, firma=None):
     vault = Path(vault).resolve()
+    scope = capture_scope(vault, project, firma)
     with _WindowsCommitLock(vault):
         card = find_card(vault, card_id, state)
         if card['meta'].get('durum') in AGENT_CARD_BUSY:
             raise ValueError('Ajan karti ayirdi; once is durumunu incele ve ajan-serbest kullan.')
         meta, body = dict(card['meta']), card['body'].rstrip()
-        links = []
+        links, notes = [], []
         for source in sources:
             source = str(source).replace('\\', '/')
-            _safe_vault_file(vault, source)
+            notes.append(_safe_vault_file(vault, source))
             links.append('- [[' + source.removesuffix('.md') + ']]')
+        # HAMZABEYIN: the card keeps its untrusted marker (it still holds the source's title and
+        # selection); its project/firm, given now or at capture, also reaches each knowledge note.
+        meta.setdefault('trust', CARD_TRUST)
+        _merge_scope(meta, *scope)
+        project, firma = (_scope_id(meta.get(key), name) for key, name in SCOPE_FIELDS)
+        if summary:
+            (summary,), masked, _ = _filter_capture(vault, state, (summary,))
+            if masked:
+                meta['maskelenen'] = int(meta.get('maskelenen') or 0) + masked
         meta.update(durum='islendi', islendi=now().isoformat(timespec='seconds'))
         addition = '\n\n## Islendi\n\n' + ((summary.strip() + '\n\n') if summary else '') + '\n'.join(links or ['_(bilgi notu yok)_'])
         write_card(card['path'], meta, body + addition)
-        return {'status': 'islendi', 'id': card['id'], 'bilgi': sources}
+        result = {'status': 'islendi', 'id': card['id'], 'bilgi': sources}
+        fields = {key: value for key, value in (('project', project), ('firma', firma)) if value}
+        if fields:
+            result.update(fields)
+            result['bilgi_kapsami'] = {}
+            for source, note in zip(sources, notes):
+                try:
+                    outcome = _knowledge_scope(note, fields)
+                except OSError as exc:
+                    outcome = 'hata: ' + type(exc).__name__
+                result['bilgi_kapsami'][str(source).replace('\\', '/')] = outcome
+        return result
 
 
 def listing(vault, status=None, state=None):
@@ -7730,6 +7947,8 @@ Windows'ta komutlardaki `python3` yerine `py -3` yaz.
    (`[12:40]`). Ham metni bilgi notuna kopyalama; kısa alıntı en fazla bir cümle.
 4. **Kapat.** `python3 beyin.py yakala bitti <id> --bilgi knowledge/concepts/<konu>.md --ozet "<tek cümle>"`.
    Kalıcı ders yoksa `--ozet "kalıcı ders yok"` yeter; zorla not üretme.
+   Kaynak bir projeye ya da firmaya aitse `--proje <id>` (gerekirse `--firma <id>`) ekle: kart ve
+   bilgi notu o kapsamla işaretlenir, firma yalıtımı ikisine de uygulanır.
 5. **Kullanıcıya söyle.** Kaynak başına bir satır: ne öğrendik, hangi nota gitti.
 
 ## Kurallar
@@ -7751,6 +7970,8 @@ Windows'ta komutlardaki `python3` yerine `py -3` yaz.
   `python3 beyin.py yakala isle <id>` ile yeniden denemeyi öner. Kartta `uyari` varsa onu da ilet.
 - `visibility: private` kartlardan (mail, pano metni, dosya) çıkan derslerde kişi adı, adres,
   numara gibi kişisel veriyi bilgi notuna taşıma.
+- Kartlar `trust: untrusted` taşır ve otomatik bağlama girmez; bilgiyi bilgi notuna yaz.
+  Kartta `maskelenen` varsa sır veya kişisel veri `[REDACTED]`, `[TCKN]`, `[IBAN]` gibi işaretlerle gizlenmiştir.
 - Kartları ve `.ham/` dosyalarını silme; kullanıcının arşividir.
 - Kurulum ya da kısayol sorunu: `python3 beyin.py yakala durum`. Kurulum `python3 beyin.py yakala kur`,
   kaldırma `python3 beyin.py yakala kaldir` (notlara dokunmaz).
@@ -7803,6 +8024,8 @@ def clipper_template(inbox_path=None):
             {'name': 'yakalandi', 'value': '{{date|date:"YYYY-MM-DDTHH:mm:ssZ"}}', 'type': 'text'},
             {'name': 'arac', 'value': 'web-clipper', 'type': 'text'},
             {'name': 'visibility', 'value': 'internal', 'type': 'text'},
+            # HAMZABEYIN (HB-04): the full page text lands in the indexed inbox; keep it out of context.
+            {'name': 'trust', 'value': CARD_TRUST, 'type': 'text'},
         ],
         'triggers': [],
     }
@@ -13322,6 +13545,8 @@ def main(argv=None, vault=None, state=None):
     add.add_argument('--metin')
     add.add_argument('--baslik')
     add.add_argument('--arac', default='komut')
+    add.add_argument('--proje', help='Kartin bagli oldugu proje kimligi (ornek: ornek-firma-site)')
+    add.add_argument('--firma', help='Kartin bagli oldugu firma kimligi; yalniz --proje verilirse kayit defterinden bulunur')
     window = command_parser('pencere', help='Yakalama penceresini ac')
     window.add_argument('--baglam', help=argparse.SUPPRESS)
     window.add_argument('--hazir', action='store_true', help=argparse.SUPPRESS)
@@ -13338,6 +13563,8 @@ def main(argv=None, vault=None, state=None):
     done.add_argument('id')
     done.add_argument('--bilgi', action='append', default=[], help='Olusan ya da guncellenen bilgi notu (vault-goreli)')
     done.add_argument('--ozet')
+    done.add_argument('--proje', help='Karta ve bilgi notlarina yazilacak proje kimligi')
+    done.add_argument('--firma', help='Karta ve bilgi notlarina yazilacak firma kimligi')
     show = command_parser('liste', help='Yakalanan kaynaklar')
     show.add_argument('--durum', choices=STATUSES)
     setup = command_parser('kur', help='Kisayolu, Web Clipper sablonunu, skill\'i ve oturum bildirimini kur')
@@ -13464,11 +13691,12 @@ def main(argv=None, vault=None, state=None):
             else:
                 texts.append(item)
         text = args.metin or ('\n'.join(texts) if texts else None)
-        result = capture(vault, url=url, text=text, files=files, why=args.neden, title=args.baslik, tool=args.arac, state=state)
+        result = capture(vault, url=url, text=text, files=files, why=args.neden, title=args.baslik, tool=args.arac, state=state,
+                         project=args.proje, firma=args.firma)
     elif command == 'isle':
         result = process(vault, args.ids or None, allow_audio=not args.ses_yok, retry=args.tekrar, state=state)
     elif command == 'bitti':
-        result = finish(vault, args.id, args.bilgi, args.ozet, state=state)
+        result = finish(vault, args.id, args.bilgi, args.ozet, state=state, project=args.proje, firma=args.firma)
     elif command == 'liste':
         result = listing(vault, args.durum, state)
     elif command == 'kur':

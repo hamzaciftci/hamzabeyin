@@ -8,10 +8,15 @@ import sqlite3
 import tempfile
 import time
 
+# HAMZABEYIN: the secret and personal-data filter is on by default in this fork (HB-03).
+# Upstream ships False. A vault file that says "secret_filter": false keeps that explicit
+# choice; only a missing key (new vaults, files written before the option) gets the default.
+SECRET_FILTER_DEFAULT = True
+
 PROFILES = {
-    'normal': dict(auto_sync=True, interval_minutes=0, context_mode='turn', context_chars=5000, secret_filter=False),
-    'economical': dict(auto_sync=True, interval_minutes=15, context_mode='session', context_chars=2000, secret_filter=False),
-    'manual': dict(auto_sync=False, interval_minutes=15, context_mode='off', context_chars=2000, secret_filter=False),
+    'normal': dict(auto_sync=True, interval_minutes=0, context_mode='turn', context_chars=5000, secret_filter=SECRET_FILTER_DEFAULT),
+    'economical': dict(auto_sync=True, interval_minutes=15, context_mode='session', context_chars=2000, secret_filter=SECRET_FILTER_DEFAULT),
+    'manual': dict(auto_sync=False, interval_minutes=15, context_mode='off', context_chars=2000, secret_filter=SECRET_FILTER_DEFAULT),
 }
 
 

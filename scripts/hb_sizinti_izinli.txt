@@ -1,0 +1,25 @@
+# HamzaBeyin leak guard allowlist (scripts/hb_sizinti_kontrol.py).
+# Format: <repo-relative path or fnmatch glob>  <kind>  <sha256(value)[:16]>
+# Only the hash of the matched value is stored, so this file never repeats it.
+# Every entry below is a synthetic fixture inherited from upstream avenoxai/avenoxbeyin
+# (fake secrets for the secret filter, placeholder Windows profile names). Reviewed 2026-11-24.
+# Regenerate candidates after an upstream merge with:
+#   python scripts/hb_sizinti_kontrol.py --tree . --no-local-words --allowlist-lines
+# and review EACH line before adding it. Never add fork-authored content here; use the
+# inline marker on intentional fixtures instead.
+tests/fixtures/v1_vault.sh  api-key  2ff7928acc8b9c1c
+tests/v3_chat_backfill_test.py  private-key  8a1ddaa7dab83b9a
+tests/v3_chat_backfill_test.py  windows-profile-path  7a1ef4fe83c20fa8
+tests/v3_chat_backfill_test.py  windows-profile-path  7dfc533fb472c9f0
+tests/v3_scheduled_check_test.py  api-key  fa9645156eacba2a
+tests/v3_secret_filter_test.py  api-key  44d2609d96a7886b
+tests/v3_secret_filter_test.py  api-key  686c1f80720e6134
+tests/v3_secret_filter_test.py  private-key  3021d90eb9437b2d
+tests/v3_usage_report_test.py  windows-profile-path  03cc3f338def09a6
+tests/v3_usage_report_test.py  windows-profile-path  0d488b0af15406db
+tests/v3_usage_report_test.py  windows-profile-path  f1522ca77adf3231
+tests/v3_yakala_ajan_test.py  windows-profile-path  e9c1a9c65e83b012
+tests/v3_yakala_muzik_test.py  email  bf1e0492507c0976
+tests/v3_yakala_pano_test.py  windows-profile-path  f69ead3e4eeee33a
+tests/v3_yakala_test.py  windows-profile-path  e7fc06b4f2f44dd1
+docs/v3/QUERY-EXPERIMENTS.md  local-word  6455225d8eff8d4e

@@ -200,7 +200,40 @@ def prompt_text(payload):
     return ""
 
 
-def receipt_context(vault, state):
+def _kapsam_bind(store, vault, payload, harness):
+    """HAMZABEYIN: bind the firm isolation scope (MIMARI.md 3.3) from the payload project or the
+    working directory. Never all firms; any failure binds the fail-closed scope, never an open one."""
+    try:
+        import beyin_v3_kapsam
+    except ModuleNotFoundError:
+        return
+    try:
+        from beyin_v3_bridge import working_directory
+        project = payload.get('project')
+        project = project if isinstance(project, str) and project.strip() else None
+        beyin_v3_kapsam.bind_hook_scope(store, vault, working_directory(payload, harness), project)
+    except Exception:
+        store.kapsam_fail_closed = True
+
+
+def _kapsam_receipt(store):
+    """HAMZABEYIN: (receipt gate, text redaction) of the bound firm scope; (None, None) without a registry."""
+    if store is None:
+        return None, None
+    try:
+        import beyin_v3_kapsam
+    except ModuleNotFoundError:
+        return None, None
+    try:
+        scope = beyin_v3_kapsam.store_scope(store)
+    except Exception:
+        return (lambda db, event: False), None
+    if scope is None:
+        return None, None
+    return scope.receipt_ok, scope.redact_text
+
+
+def receipt_context(vault, state, store=None):  # HAMZABEYIN: store carries the firm scope
     """The newest receipt by its created_at stamp (#112), read from the runtime index."""
     import sqlite3
     from beyin_v3_projections import latest_receipts
@@ -209,8 +242,10 @@ def receipt_context(vault, state):
         return ""
     # Short read-only timeout: a busy worker must not push SessionStart past the host limit.
     db = sqlite3.connect(database.resolve().as_uri() + "?mode=ro", uri=True, timeout=1)
+    visible, redact = _kapsam_receipt(store)  # HAMZABEYIN: skip receipts of another strict firm
     try:
-        source = next((found for found, _ in latest_receipts(db, vault)), None)
+        source = next((found for found, event in latest_receipts(db, vault)
+                       if visible is None or visible(db, event)), None)
     except sqlite3.Error:
         source = None
     finally:
@@ -223,6 +258,8 @@ def receipt_context(vault, state):
         content = reader.read(budget + 1)
     if len(content) > budget:
         content = content[:budget - len(marker)] + marker
+    if redact is not None:
+        content = redact(content)  # HAMZABEYIN: drop lines linking to another strict firm
     # Name the source in the header: callers clip this block from the end, which would
     # replace a path carried in the tail marker with a generic one (#147).
     return f"\nLatest receipt ({source}; historical agent claim, not independently verified):\n" + content
@@ -910,6 +947,7 @@ def main():
                     return
             else:
                 store = MemoryStore(state, vault)
+            _kapsam_bind(store, vault, payload, args.harness)  # HAMZABEYIN: firm isolation scope from cwd
             review_notice = ''
             if event == 'SessionStart':
                 try:
@@ -982,7 +1020,7 @@ def main():
             # Both budgets stop below a client's own cut-off; past it the client files the text away (#175).
             # A text over the client's own measure is rendered once more with a scaled budget.
             limit = client_budget(args.harness, settings['context_chars'])
-            receipt = receipt_context(vault, state)
+            receipt = receipt_context(vault, state, store=store)  # HAMZABEYIN
             usage_records = []
 
             def record_usage(records):
