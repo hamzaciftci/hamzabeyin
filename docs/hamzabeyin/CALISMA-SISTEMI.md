@@ -97,11 +97,27 @@ modüllerini taşıdığı için ayrı şablon dosyası güncellemeyle gitmezdi.
 - Codex'in global `AGENTS.md` bloğu iki şeyi söyler: `beyin context` komutunu ve companion
   `Kurallar.md` dosyasının yolunu. Codex hafızayı her oturumda buradan okur. Hafıza Claude Code ile
   aynı vault'tur, ikinci bir kopya yoktur.
-- Kurulu Codex CLI **0.104**'tür ve hook desteği yoktur (`hooks.json` okumaz). Bu yüzden global
-  bridge Codex'e otomatik bağlam enjekte edemez. Codex güncellenince
-  `beyin_v3_bridge.py --harness codex --print-config` çıktısı `~/.codex/hooks.json` dosyasına eklenebilir.
+- Oturum başı bağlamı global bridge'in hook'ları getirir (`~/.codex/hooks.json`: SessionStart,
+  Stop, PreCompact, SessionEnd, PostToolUse). Bunun için Codex **0.172 veya üstü** gerekir. 0.104 gibi
+  eski sürümler hem hook çalıştırmaz hem de sunucunun güncel model listesini çözemez.
+- Kurulum: `beyin_v3_bridge.py --harness codex --project-root <kök> --install`. Bağlam yalnız
+  `--project-root` altındaki klasörlerde verilir. Başka bir klasörde açılan Codex oturumuna hafıza
+  enjekte edilmez; bu bilinçli bir sınırdır.
+- **Hook onayı şarttır.** Codex onaylanmamış hook'ları çalıştırmaz. Kurulumdan sonra terminalde bir kez
+  `codex` aç, "Hooks need review" ekranında "Trust all and continue" seç ya da `/hooks` ile onayla.
+  Onay `~/.codex/config.toml` içinde `[hooks.state]` / `trusted_hash` olarak saklanır. Masaüstü
+  uygulamasında verilen onay bu dosyaya yazılmayabilir; onay sonrası bu bölümü kontrol et. Hook komutu
+  değişirse onay düşer ve yeniden istenir.
+- Doğrulama: kök altındaki bir klasörde `codex exec` çıktısında `hook: SessionStart Completed`
+  görünmeli. Codex de oturum başında Beyin bağlamı aldığını söylemeli.
+- Bilinen sınır: Codex'in güvenlik kutusunda (`-s read-only`) elle çalıştırılan `beyin context`
+  runtime klasörüne yazamadığı için hata verebilir. Hook'lar kutunun dışında çalıştığından günlük
+  kullanımı etkilemez. Gerekirse Codex vault Markdown'unu doğrudan okur.
+- `config.toml` içinde artık desteklenmeyen bir model sabitlenmişse (`model = "..."`) Codex
+  "model is not supported" hatası verir. Satırı kaldırınca hesabın varsayılan modeli kullanılır.
 - Skill'ler `~/.codex/skills/hamza-*` altındadır. Codex'in skill yükleyicisinin
   `$CODEX_HOME/skills` dizinini okuduğu, ikili dosyadaki kendi kurulum yardımcısından doğrulandı.
+  Codex 0.172'de 12 skill'in tamamı listelendi (2026-11-24).
 
 ## Geçmişten aktarılanlar (2026-11-24)
 
