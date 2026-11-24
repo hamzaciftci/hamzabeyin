@@ -39,18 +39,24 @@ Son üç skill paketten gelmedi. Geçmiş oturumlarında en sık tekrarlanan iş
 
 ## Kurulum, durum, kaldırma
 
-Modül: `template/.claude/scripts/beyin_v3_worksystem.py` (vault'a kurulunca
-`<vault>/.claude/scripts/beyin_v3_worksystem.py`). Varsayılan önizlemedir; `--apply` olmadan bir şey yazmaz.
+Komutlar vault'un `beyin` CLI'sindedir ve o vault için çalışır (`beyin` = `python <vault>/beyin.py`).
+Yazan komutlar `--uygula` verilmeden yalnız önizleme gösterir.
 
 ```powershell
-py -3 beyin_v3_worksystem.py plan    --vault "C:\...\hamza"          # ne yazılacağını göster
-py -3 beyin_v3_worksystem.py install --vault "C:\...\hamza" --apply  # Claude Code + Codex
-py -3 beyin_v3_worksystem.py status                                  # sapma var mı? (sorun varsa çıkış 1)
-py -3 beyin_v3_worksystem.py uninstall --apply                       # yalnız kendi yazdıklarını kaldırır
-py -3 beyin_v3_worksystem.py proje-bagla <proje-klasörü> --project <id> --apply
+beyin hb calisma-sistemi plan                 # ne yazılacağını göster
+beyin hb calisma-sistemi kur --uygula         # Claude Code + Codex'e kur veya güncelle
+beyin hb calisma-sistemi durum                # sapma var mı? (sorun varsa çıkış 1)
+beyin hb calisma-sistemi kaldir --uygula      # yalnız kendi yazdıklarını kaldırır
+beyin hb calisma-sistemi proje-bagla <proje-klasörü> --proje <id> --uygula
 ```
 
-macOS'ta `py -3` yerine `python3`. `--client claude` ya da `--client codex` ile tek istemci seçilebilir.
+`--istemci claude` ya da `--istemci codex` ile tek istemci seçilebilir. `hb doktor` da kurulum durumunu
+gösterir (`calisma_sistemi`). Sapmalar orada uyarı olarak çıkar, doktorun çıkış kodunu değiştirmez.
+Kurulu değilse uyarı da yoktur.
+
+Aynı işlemler modülün kendi CLI'siyle de yapılabilir:
+`python <vault>/.claude/scripts/beyin_v3_worksystem.py plan|install|status|uninstall|proje-bagla`
+(`--vault`, `--client`, `--apply`, `--project`).
 
 Nereye ne yazılır:
 
@@ -139,16 +145,16 @@ iletişim verisi, firma rakamları ve geçici durum satırları alınmadı.
 
 - **Projeye özel:** projenin `.claude/skills/` ya da `.agents/skills/` klasörüne.
 - **Projeler arası:** modüldeki `SKILLS` sözlüğüne ekle, `tests/v3_worksystem_test.py`'yi çalıştır,
-  sonra `install --apply`. İki istemci de aynı metni alır.
+  sonra `hb calisma-sistemi kur --uygula`. İki istemci de aynı metni alır.
 
-## Yol haritası (bekleyen dikişler)
+## Kararlar ve yol haritası
 
-Şu anda yürüyen HamzaBeyin geliştirmesiyle çakışmamak için aşağıdakiler ertelendi. O işler bitip
-doğrulandıktan sonra yapılacak:
+İlgili teknik kararlar `KARARLAR.md` dosyasındaki T-17…T-20 satırlarıdır:
+- T-17: hafıza tek kaynakta.
+- T-18: projelerde `.worksystem` yok.
+- T-19: crosscheck verify'a birleşti.
+- T-20: Codex hook'ları ve onayı.
 
-1. `beyin.py hb calisma-sistemi …` alt komutu: `beyin_v3_hamzabeyin.add_parser` içine küçük bir dikiş.
-   O zamana kadar modül doğrudan çalıştırılır.
-2. `hb doktor` çıktısına `status` sonucunu eklemek.
-3. KARARLAR.md'ye T-15…T-17 satırları: hafıza tek kaynak, `.worksystem` yok, crosscheck/verify birleşmesi.
-4. HamzaBeyin 3.15.100 canlı vault'a kurulunca `hb karar` / `hb otomasyon` komutları skill'lerden
-   doğrudan çalışır. Daha önce skill'ler Markdown yazma yoluna düşer.
+Bekleyen tek iş şu: HamzaBeyin 3.15.100 canlı vault'a kurulunca `hb calisma-sistemi` ve
+`hb karar` / `hb otomasyon` komutları orada da çalışır. O zamana kadar canlı vault'ta skill'ler
+Markdown yazma yoluna düşer ve modül doğrudan çalıştırılır.

@@ -37,7 +37,7 @@ Kaynak şartname: [MIMARI.md §3.1, §4, §6](../MIMARI.md). Cihazlar arası kur
 ### Çıktı ve çıkış kodları
 
 - CLI her zaman JSON basar (`--json` ile aynı sözleşme). Hatalar stderr'e `{"error", "message"}` olarak yazılır ve çıkış kodu 1'dir.
-- `hb doktor`, `hb cihaz kontrol` ve `hb yedek dogrula` sorun bulursa 1 döner. `hb sizinti-tara` bulgu varsa 1 döner. `hb senkron` çakışmada 3, reddedilen push'ta 1 döner.
+- `hb doktor`, `hb cihaz kontrol` ve `hb yedek dogrula` sorun bulursa 1 döner. `hb calisma-sistemi durum` sapma varsa, `plan`/`kur` çakışma varsa, `kaldir` bir dosyada hata olursa 1 döner. `hb sizinti-tara` bulgu varsa 1 döner. `hb senkron` çakışmada 3, reddedilen push'ta 1 döner.
 - **Bilinen sınır:** Kurulu `beyin.py` terminalde (`--json` olmadan) bilmediği komutları `Islem sonucu: <status>` satırına indirir. `hb` için ayrıntılı insan çıktısı istenirse `scripts/beyin_entry.py` dosyasının `human_result` işlevine küçük bir dikiş gerekir. Bu dosya başka bir mühendisin sahipliğinde. O zamana kadar `--json` kullan.
 
 ## Komut başvurusu
@@ -204,6 +204,22 @@ hb doktor
   - firmada kayıtlı ama klasörü olmayan projeler
   - doğrulanmamış `aktif` otomasyonlar
   - cihaz kontrolünün tüm bulguları
+  - çalışma sistemi kurulumu (`calisma_sistemi`): kurulu değilse sessiz. Kuruluysa sapmalar, başka bir vault için kurulmuş olması ya da okunamayan sahiplik kaydı yalnız uyarıdır, çıkış kodunu değiştirmez. En fazla 10 sapma satırı gösterilir.
+
+### Çalışma sistemi (Claude Code + Codex)
+
+```
+hb calisma-sistemi plan [--istemci claude,codex] [--python YOL]
+hb calisma-sistemi kur [--istemci ...] [--python YOL] [--uygula]
+hb calisma-sistemi durum
+hb calisma-sistemi kaldir [--istemci ...] [--uygula]
+hb calisma-sistemi proje-bagla KLASOR --proje kuzey-panel [--kaldir] [--uygula]
+```
+
+- `beyin_v3_worksystem.py` işlemlerini bu vault ile çalıştırır. Skill'ler, ajanlar ve global talimat bloğu bu komutla kurulur. Ayrıntı: [CALISMA-SISTEMI.md](../CALISMA-SISTEMI.md).
+- Yazan eylemler `--uygula` verilmeden yalnız önizleme döner. `plan` hiçbir şey yazmaz.
+- Sahiplik kaydında olmayan ya da kurulumdan sonra elle değiştirilmiş bir dosyanın üzerine yazılmaz ve silinmez; "çakışma" olarak raporlanır.
+- `proje-bagla` için kimlik, hb kimlik kuralına uyar. Kaldırma, blokta saklanan kayıtla byte düzeyinde geri döner.
 
 ### Sızıntı taraması
 

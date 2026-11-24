@@ -7,7 +7,8 @@ niyet journal'i, gizli bilgi filtresi ve sync aynen uygulanir. Dogrudan yazilan 
 dogrulanir, gecersizse onceki hali geri konur.
 
 Alanlar: firma, proje, karar, fikir, arastirma, otomasyon, yedek, cihaz, doktor, sizinti-tara,
-senkron. Ayrinti: docs/hamzabeyin/uygulama/02-hb-komutlari.md.
+senkron, calisma-sistemi. Ayrinti: docs/hamzabeyin/uygulama/02-hb-komutlari.md ve
+docs/hamzabeyin/CALISMA-SISTEMI.md.
 """
 from __future__ import annotations
 
@@ -80,7 +81,7 @@ def _id(value):
 def add_parser(sub):
     """`hb` alt komutunu ust CLI'ye ekler. Ust parser'in sinifi (JSON hata davranisi) devralinir."""
     hb = sub.add_parser('hb', help='HamzaBeyin kayitlari: firma, proje, karar, fikir, arastirma, otomasyon, yedek, '
-                                   'cihaz, doktor, sizinti-tara, senkron')
+                                   'cihaz, doktor, sizinti-tara, senkron, calisma-sistemi')
     alan = hb.add_subparsers(dest='hb_alan', required=True, metavar='ALAN')
 
     def eylemler(name, help_text):
@@ -255,6 +256,29 @@ def add_parser(sub):
                          help='kur: uzak deponun gizli oldugu dogrulanamadiginda bilincli onay')
     senkron.add_argument('--yerel-onayla', action='store_true',
                          help='calistir: kurulumda uzak surumden farkli bulunan yerel dosyalari bilincli olarak gonder')
+
+    # Claude Code + Codex calisma sistemi (beyin_v3_worksystem): yazan eylemler --uygula olmadan onizlemedir.
+    cs = eylemler('calisma-sistemi', 'Claude Code + Codex calisma sistemi: skill, ajan ve global talimat blogu')
+
+    def istemci(parser):
+        parser.add_argument('--istemci', default='claude,codex', help='claude, codex veya ikisi (varsayilan: claude,codex)')
+
+    p = cs.add_parser('plan', help='Bu vault icin kurulumda ne yazilacagini goster (hicbir sey yazmaz)')
+    istemci(p)
+    p.add_argument('--python', help='Global blokta kullanilacak Python (varsayilan: bu yorumlayici)')
+    p = cs.add_parser('kur', help='Kur veya guncelle; --uygula olmadan yalniz onizleme')
+    istemci(p)
+    p.add_argument('--python', help='Global blokta kullanilacak Python (varsayilan: bu yorumlayici)')
+    p.add_argument('--uygula', action='store_true', help='Dosyalari gercekten yaz')
+    cs.add_parser('durum', help='Kurulu dosyalarda sapma var mi; sorun varsa cikis 1')
+    p = cs.add_parser('kaldir', help='Yalniz kurulumun yazdiklarini kaldir; --uygula olmadan onizleme')
+    istemci(p)
+    p.add_argument('--uygula', action='store_true', help='Gercekten kaldir')
+    p = cs.add_parser('proje-bagla', help='Proje deposuna kisa AGENTS.md blogu ve CLAUDE.md @AGENTS.md satiri yaz')
+    p.add_argument('klasor', type=Path, help='Proje klasoru')
+    p.add_argument('--proje', type=_id, required=True, help='HamzaBeyin proje kimligi')
+    p.add_argument('--kaldir', action='store_true', help='Blogu ve kurulumun ekledigi @AGENTS.md satirini kaldir')
+    p.add_argument('--uygula', action='store_true', help='Gercekten yaz')
     return hb
 
 
@@ -1730,8 +1754,34 @@ def doktor(baglam):
     cihaz = cihaz_kontrol(vault, baglam.state)
     sorunlar += ['cihaz: ' + s for s in cihaz['sorunlar']]
     uyarilar += ['cihaz: ' + s for s in cihaz['uyarilar']]
+    calisma = calisma_sistemi_ozet(vault)
+    uyarilar += ['calisma-sistemi: ' + s for s in calisma.pop('uyarilar')]
     return {'status': 'ok' if not sorunlar else 'sorunlu', 'firma_sayisi': len(firmalar), 'proje_sayisi': len(kayitli),
-            'sorunlar': sorunlar, 'uyarilar': uyarilar, 'cihaz': cihaz}
+            'sorunlar': sorunlar, 'uyarilar': uyarilar, 'cihaz': cihaz, 'calisma_sistemi': calisma}
+
+
+def calisma_sistemi_ozet(vault, env=None):
+    """Doktor icin calisma sistemi ozeti. Kurulu degilse uyari yoktur (istege bagli bilesen); kuruluysa her
+    sapma bir uyaridir, doktorun cikis kodunu degistirmez."""
+    try:
+        import beyin_v3_worksystem as ws
+        durum = ws.status(env)
+    except Exception as exc:  # bozuk sahiplik kaydi doktoru dusurmez
+        return {'kurulu': None, 'uyarilar': ['durum okunamadi (' + type(exc).__name__ + '): ' + str(exc)[:200]]}
+    ozet = {'kurulu': durum['installed'], 'surum': durum.get('version'), 'kayit': durum['manifest'], 'uyarilar': []}
+    if not durum['installed']:
+        return ozet
+    kurulu_vault = durum.get('vault')
+    if kurulu_vault and ws.key(kurulu_vault) != ws.key(vault):
+        ozet['uyarilar'].append('baska bir vault icin kurulu (' + str(kurulu_vault) + '); bu vault icin '
+                                'hb calisma-sistemi kur --uygula')
+    ozet['sorun_sayisi'] = len(durum['problems'])
+    # Modul kendi CLI'sinin komutunu onerir; hb kullanicisi icin karsiligi gosterilir.
+    ozet['uyarilar'] += [p.replace('install --apply', 'hb calisma-sistemi kur --uygula')
+                         for p in durum['problems'][:10]]
+    if len(durum['problems']) > 10:
+        ozet['uyarilar'].append('ve ' + str(len(durum['problems']) - 10) + ' sorun daha: hb calisma-sistemi durum')
+    return ozet
 
 
 # ---------------------------------------------------------------- sizinti taramasi
@@ -2214,6 +2264,26 @@ def senkron_calistir(vault, state, load_sync, yerel_onayla=False):
     return {'status': 'ok', 'adimlar': adimlar, 'indeks': indeks}, 0
 
 
+def calisma_sistemi(baglam, args):
+    """beyin_v3_worksystem islemleri bu vault ile; sonuc modulun kendi raporudur."""
+    import beyin_v3_worksystem as ws
+    eylem = args.hb_eylem
+    try:
+        if eylem in ('plan', 'kur'):
+            result = ws.install(baglam.vault, ws.parse_clients(args.istemci), args.python,
+                                apply=eylem == 'kur' and args.uygula)
+            return result, 1 if result['conflicts'] else 0
+        if eylem == 'durum':
+            result = ws.status()
+            return result, 1 if result['problems'] else 0
+        if eylem == 'kaldir':
+            result = ws.uninstall(ws.parse_clients(args.istemci), apply=args.uygula)
+            return result, 1 if any(a['result'] == 'hata' for a in result['actions']) else 0
+        return ws.link_project(args.klasor, args.proje, apply=args.uygula, remove=args.kaldir), 0
+    except (ws.WorksystemError, OSError) as exc:
+        raise HbHatasi('calisma-sistemi: ' + str(exc)) from exc
+
+
 def senkron(baglam, args):
     if args.senkron_eylem == 'kur':
         if args.yerel_onayla:
@@ -2231,7 +2301,7 @@ def senkron(baglam, args):
 # ---------------------------------------------------------------- dispatch
 
 ALANLAR = {'firma': firma, 'proje': proje, 'karar': karar, 'fikir': fikir, 'arastirma': arastirma,
-           'otomasyon': otomasyon, 'yedek': yedek, 'senkron': senkron}
+           'otomasyon': otomasyon, 'yedek': yedek, 'senkron': senkron, 'calisma-sistemi': calisma_sistemi}
 
 
 def run(args, vault, state, load_sync):
