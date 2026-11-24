@@ -73,6 +73,10 @@ class PatternTest(unittest.TestCase):
         self.assertEqual(len(guard.scan_text('src/real.py', line, allow=allow)), 1)
         other = 'k = "' + SK_KEY + 'X"\n'
         self.assertEqual(len(guard.scan_text('tests/fixture_a.py', other, allow=allow)), 1)
+        # Pre-push names files "<commit>:<path>"; the allowlist still applies to the path part only.
+        self.assertEqual(guard.scan_text('c7b559dcda:tests/fixture_a.py', line, allow=allow), [])
+        hits = guard.scan_text('c7b559dcda:src/real.py', line, allow=allow)
+        self.assertEqual((len(hits), hits[0][0]), (1, 'c7b559dcda:src/real.py'))
 
 
 class LocalWordsTest(unittest.TestCase):

@@ -143,12 +143,17 @@ def allowlisted(allow, path, kind, value):
     return any(k == kind and h == digest and fnmatch.fnmatchcase(path, p) for p, k, h in allow)
 
 
+COMMIT_NAME = re.compile(r'^[0-9a-f]{7,40}:(?=[^\/])')
+
+
 def scan_text(path, text, words=(), allow=frozenset()):
     """Return [(path, line, kind, masked)] for one file's text."""
     hits = []
+    # Pushed files are named "<commit>:<path>"; the allowlist names repository paths.
+    allow_path = COMMIT_NAME.sub('', path, count=1)
 
     def hit(number, kind, value):
-        if not allowlisted(allow, path, kind, value):
+        if not allowlisted(allow, allow_path, kind, value):
             hits.append((path, number, kind, mask(value), value_hash(value)))
 
     for number, line in enumerate(text.splitlines(), 1):
