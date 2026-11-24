@@ -409,11 +409,28 @@ def hamzabeyin_kok(environ=None):
 def msix_sanal(path, environ=None):
     """MSIX sanallastirilmis bir yol mu (%LOCALAPPDATA%\\Packages\\... veya ...\\Packages\\*\\LocalCache)."""
     environ = os.environ if environ is None else environ
-    text = str(path).replace('\\', '/').casefold()
-    local = (environ.get('LOCALAPPDATA') or '').replace('\\', '/').rstrip('/').casefold()
-    if local and text.startswith(local + '/packages/'):
-        return True
-    return bool(re.search(r'/appdata/local/packages/[^/]+/localcache(/|$)', text))
+    # Ayni klasorun farkli yazimlari esit sayilir: cihaz_kontrol state'i resolve() eder, %LOCALAPPDATA% ise
+    # ham kalir (macOS /var -> /private/var, Windows 8.3 kisa adi RUNNER~1, '..' iceren yollar).
+    yollar = _yol_bicimleri(path)
+    yereller = _yol_bicimleri(environ.get('LOCALAPPDATA') or '')
+    for text in yollar:
+        if any(local and text.startswith(local + '/packages/') for local in yereller):
+            return True
+        if re.search(r'/appdata/local/packages/[^/]+/localcache(/|$)', text):
+            return True
+    return False
+
+
+def _yol_bicimleri(value):
+    """Bir yolun karsilastirma bicimleri: yazildigi hali ve cozulmus hali (/ ayracli, casefold)."""
+    if not str(value):
+        return set()
+    bicimler = {str(value)}
+    try:
+        bicimler.add(os.path.realpath(str(value)))
+    except (OSError, ValueError):
+        pass
+    return {b.replace('\\', '/').rstrip('/').casefold() for b in bicimler}
 
 
 # Upstream sync_location'in tanimadigi servisler: klasor adi (casefold) -> servis.

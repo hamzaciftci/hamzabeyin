@@ -427,6 +427,25 @@ class DoktorCihazTest(HbFixture):
         self.assertTrue(hb.msix_sanal('C:/Users/kullanici/AppData/Local/Packages/Kurgu_x/LocalCache/Local/a'))
         self.assertFalse(hb.msix_sanal('C:/Users/kullanici/AppData/Local/beyin-v3/a'))
 
+    def test_msix_detection_survives_a_differently_written_localappdata(self):
+        # CI: state resolve() edilir (/var -> /private/var, RUNNER~1 -> uzun ad), %LOCALAPPDATA% ham kalir.
+        local = Path(os.environ['LOCALAPPDATA'])
+        packaged = local / 'Packages' / 'Kurgu.App_abc' / 'LocalCache' / 'Local' / 'beyin-v3' / 'k'
+        packaged.mkdir(parents=True)
+        aliases = [str(local.parent / 'yok' / '..' / local.name)]
+        link = Path(self.tmp.name) / 'yerel-baglanti'
+        try:
+            link.symlink_to(local, target_is_directory=True)
+            aliases.append(str(link))
+        except (OSError, NotImplementedError):
+            pass  # Windows'ta symlink ayricaligi yoksa '..' yazimi ayni hatayi kapsar
+        for alias in aliases:
+            with self.subTest(alias=alias), patch.dict(os.environ, {'LOCALAPPDATA': alias}):
+                self.assertTrue(hb.msix_sanal(packaged))
+                self.assertTrue(hb.msix_sanal(Path(alias) / 'Packages' / 'Kurgu.App_abc' / 'LocalCache'))
+                self.assertTrue(hb.cihaz_kontrol(self.vault, packaged)['state_msix_sanal'])
+                self.assertFalse(hb.msix_sanal(local / 'beyin-v3' / 'k'))
+
     def test_cli_subprocess_prints_json_and_exit_code(self):
         env = isolated_env(self.home)
         run = subprocess.run([sys.executable, str(ROOT / 'scripts/beyin_v3.py'), '--vault', str(self.vault), '--state',
