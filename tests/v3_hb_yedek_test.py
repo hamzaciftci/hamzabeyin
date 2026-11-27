@@ -246,6 +246,9 @@ class SenkronTest(Fixture):
         self.write(self.vault, '.claude/scripts/beyin_v3.py', '# runtime')
         self.write(self.vault, '.obsidian/workspace.json', '{}')
         self.write(self.vault, '.beyin-note-write/writer.lock', '')
+        # macOS/Linux launchers carry machine paths (CI found these pushed to the second device).
+        for launcher in ('Beyni Güncelle.sh', 'Beyni Güncelle.command', 'Beyni Güncelle.desktop'):
+            self.write(self.vault, launcher, '#!/bin/sh' + chr(10))
         result = self.kur(self.vault, self.state, self.git_a)
         self.assertEqual(result['gizlilik'], 'yerel')
         self.assertFalse((self.vault / '.git').exists())
@@ -261,7 +264,8 @@ class SenkronTest(Fixture):
         self.assertIn('notes/ortak.md', tracked)
         self.assertIn('knowledge/v3/selftest.json', tracked)
         for private in ('.beyin-runtime.json', 'daily/v3/2026-11-24.md', 'knowledge/v3/outcomes.md',
-                        '.claude/scripts/beyin_v3.py', '.obsidian/workspace.json', '.beyin-note-write/writer.lock'):
+                        '.claude/scripts/beyin_v3.py', '.obsidian/workspace.json', '.beyin-note-write/writer.lock',
+                        'Beyni Güncelle.sh', 'Beyni Güncelle.command', 'Beyni Güncelle.desktop'):
             self.assertNotIn(private, tracked)
         log = subprocess.run([GIT, '--git-dir', str(self.remote), 'log', '-1', '--format=%s', 'main'],
                              capture_output=True, text=True, check=True).stdout
@@ -280,6 +284,10 @@ class SenkronTest(Fixture):
         self.assertEqual((self.vault / 'notes/ortak.md').read_text(encoding='utf-8'), 'Cihaz A notu\nB ekledi\n')
         durum = self.hb('senkron', 'durum')
         self.assertEqual((durum['degisen_sayisi'], durum['ileride'], durum['geride']), (0, 0, 0))
+        # An older install's info/exclude is refreshed by every run, not only by `kur`.
+        (self.git_a / 'info/exclude').write_text('# eski' + chr(10), encoding='utf-8')
+        self.hb('senkron')
+        self.assertIn('/Beyni Güncelle.sh', (self.git_a / 'info/exclude').read_text(encoding='utf-8'))
 
     def test_second_device_differing_files_need_review(self):
         self.write(self.vault, 'CLAUDE.md', 'Kullanici talimatlari\n')

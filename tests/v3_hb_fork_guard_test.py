@@ -86,6 +86,9 @@ class ReleaseChannelGuardTest(unittest.TestCase):
         workflow = text('.github/workflows/release.yml')
         self.assertIn("r.RELEASE_REPO == os.environ['GITHUB_REPOSITORY']", workflow)
         self.assertNotIn('AvenoxBeyin v$VERSION', workflow)
+        # HB-02: CI only drafts; the signed publish happens on the maintainer machine (hb_release_yayinla.py).
+        self.assertIn('--draft', workflow)
+        self.assertNotRegex(workflow, r'(?i)draft\W{0,3}(=|:)\W{0,3}false|make_latest|--latest|releases/[^\s]*/latest')
 
 
 class InstallRecipeGuardTest(unittest.TestCase):

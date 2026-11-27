@@ -59,3 +59,19 @@ Geçişte bulunan üç hata düzeltildi ve testleri eklendi.
 ## Aynı repoda paralel çalışan oturum
 
 Kullanıcının ayrı bir oturumu ("HamzaBeyin AI Worksystem entegrasyonu") aynı süreçte şu dosyaları ekledi: `beyin_v3_worksystem.py`, `tests/v3_worksystem_test.py` ve [CALISMA-SISTEMI.md](CALISMA-SISTEMI.md). Bu oturum ayrıca kullanıcı düzeyinde `hamza-*` skill ve ajanlarını kurdu. Dosyalar korundu ve HamzaBeyin'e dahil edildi.
+
+## İkinci tur (2026-11-27): ileri seviye
+
+Kullanıcı hedefi: "hepsini sırayla yap, projeyi ileri seviyeye taşı ve testlerini bitir." Orkestratör (Opus 5.5) planladı, bağımlı işleri sırayla kendi yaptı, bağımsız özellikleri paralel ajanlara verdi ve her teslimatı kendi testleriyle yeniden doğruladı.
+
+| # | İş | Kim | Sonuç |
+|---|---|---|---|
+| O1 | Claude proje hafızalarının aktarımı (207 dosya, 29 proje) | Orkestratör | Firma izolasyonu aktarılan notlarda doğrulandı |
+| O2 | State taşıma betiği ve gerçek vault'ta taşıma | Orkestratör | MSIX uyarısı kalktı, köprüler yeni yolda |
+| O3 | macOS/Linux kurulum betiği ve CI testi | Orkestratör | CI ilk koşuda gerçek bir senkron hatası buldu (başlatıcılar), düzeltildi |
+| O4 | Ed25519 imza, güncelleyici kapısı, imzalı yayın akışı | Orkestratör | RFC 8032 vektörleri geçti; CI yalnız taslak açar |
+| B1 | Yakala GitHub işleme | Opus (hamza-builder) | 27 test; ağ politikası korunuyor |
+| B2 | Kontrol merkezi yazma eylemleri | Opus (hamza-builder) | 53 merkez testi; tarayıcıda uçtan uca denendi |
+| B3 | Otomasyon `--hepsi`, `hb gunluk`, zamanlama | Opus (hamza-builder) | 16 test; çıkış kodu politikası ve rapor adı orkestratörce düzeltildi |
+| B4 | Salt okunur MCP sunucusu | Opus (hamza-builder) | 17 test; monkeypatch açık bayrağa çevrildi |
+| R2 | Bağımsız kabul incelemesi | hamza-reviewer | [TEST-SONUCLARI.md](TEST-SONUCLARI.md) §7 |

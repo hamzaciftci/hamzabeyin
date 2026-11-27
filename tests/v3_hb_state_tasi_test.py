@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tests'))
@@ -51,7 +52,7 @@ class StateTasiTest(unittest.TestCase):
         return Path(json.loads((self.vault / '.beyin-runtime.json').read_text(encoding='utf-8'))['state'])
 
     def test_plan_changes_nothing(self):
-        report = tasi.tasi(self.vault, self.new, home=self.home)
+        report = tasi.tasi(self.vault, self.new, home=self.home, kaynaktan=True)
         self.assertEqual(report['status'], 'plan')
         self.assertFalse(self.new.exists())
         self.assertEqual(os.path.normcase(str(self.pin())), os.path.normcase(str(self.old)))
@@ -60,7 +61,7 @@ class StateTasiTest(unittest.TestCase):
         self.run_ok([self.vault / 'beyin.py', 'bridge', '--harness', 'claude', '--install',
                      '--project-root', self.vault.parent], cwd=self.vault)
         before = (self.old / 'memory.sqlite3').read_bytes()
-        report = tasi.tasi(self.vault, self.new, home=self.home, apply=True)
+        report = tasi.tasi(self.vault, self.new, home=self.home, apply=True, kaynaktan=True)
         self.assertEqual(report['status'], 'tasindi', report)
         self.assertEqual(report['kopya']['sqlite_butunluk'], 'ok')
         self.assertEqual(os.path.normcase(str(self.pin())), os.path.normcase(str(self.new)))
@@ -88,6 +89,23 @@ class StateTasiTest(unittest.TestCase):
         (self.new / 'x').write_text('dolu', encoding='utf-8')
         with self.assertRaises(tasi.TasimaHatasi):
             tasi.tasi(self.vault, self.new, home=self.home)
+
+    def test_source_must_match_the_installed_version_unless_overridden(self):
+        # The vault was installed as 3.15.100; this checkout's VERSION is newer and/or the tree is dirty.
+        if (ROOT / 'VERSION').read_text(encoding='utf-8').strip() == '3.15.100':
+            self.skipTest('checkout VERSION equals the fixture version')
+        with self.assertRaises(tasi.TasimaHatasi) as caught:
+            tasi.tasi(self.vault, self.new, home=self.home)
+        self.assertIn('kurulu surum', str(caught.exception))
+        report = tasi.tasi(self.vault, self.new, home=self.home, kaynaktan=True)
+        self.assertTrue(report['kaynak_uyarisi'])
+
+    def test_failed_install_leaves_no_half_copy(self):
+        with unittest.mock.patch.object(tasi, 'run_installer', side_effect=tasi.TasimaHatasi('kurgu kurulum hatasi')):
+            with self.assertRaises(tasi.TasimaHatasi):
+                tasi.tasi(self.vault, self.new, home=self.home, apply=True, kaynaktan=True)
+        self.assertFalse(self.new.exists())
+        self.assertEqual(os.path.normcase(str(self.pin())), os.path.normcase(str(self.old)))
 
     def test_bridge_owned_by_another_state_is_left_alone(self):
         other = Path(self.tmp.name) / 'baska-state'

@@ -37,7 +37,7 @@ Kaynak şartname: [MIMARI.md §3.1, §4, §6](../MIMARI.md). Cihazlar arası kur
 ### Çıktı ve çıkış kodları
 
 - CLI her zaman JSON basar (`--json` ile aynı sözleşme). Hatalar stderr'e `{"error", "message"}` olarak yazılır ve çıkış kodu 1'dir.
-- `hb doktor`, `hb cihaz kontrol` ve `hb yedek dogrula` sorun bulursa 1 döner. `hb calisma-sistemi durum` sapma varsa, `plan`/`kur` çakışma varsa, `kaldir` bir dosyada hata olursa 1 döner. `hb sizinti-tara` bulgu varsa 1 döner. `hb senkron` çakışmada 3, reddedilen push'ta 1 döner.
+- `hb doktor`, `hb cihaz kontrol` ve `hb yedek dogrula` sorun bulursa 1 döner. `hb calisma-sistemi durum` sapma varsa, `plan`/`kur` çakışma varsa, `kaldir` bir dosyada hata olursa 1 döner. `hb sizinti-tara` bulgu varsa 1 döner. `hb senkron` çakışmada 3, reddedilen push'ta 1 döner. `hb otomasyon dogrula --hepsi` bir kayıt hata verirse, `hb gunluk` bir adım `hata` ya da `sorun` ise ya da rapor yazılamazsa 1 döner (uyarılar 0).
 - **Bilinen sınır:** Kurulu `beyin.py` terminalde (`--json` olmadan) bilmediği komutları `Islem sonucu: <status>` satırına indirir. `hb` için ayrıntılı insan çıktısı istenirse `scripts/beyin_entry.py` dosyasının `human_result` işlevine küçük bir dikiş gerekir. Bu dosya başka bir mühendisin sahipliğinde. O zamana kadar `--json` kullan.
 
 ## Komut başvurusu
@@ -133,6 +133,7 @@ hb otomasyon ekle gunluk-rapor --amac "Günlük özet üret" --zamanlayici-tur s
     --siklik "günlük 09:00" --yetki vault-okuma [--calisma-alani …] [--dis-sistem evet|hayir] [--fayda …]
 hb otomasyon liste [--durum plan|aktif|duraklatildi]
 hb otomasyon dogrula gunluk-rapor [--aktif-et]
+hb otomasyon dogrula --hepsi [--aktif-et]
 hb otomasyon guncelle gunluk-rapor [--durum aktif|plan|duraklatildi] [--yetki-onayi-kim "Ad" --yetki-onayi-kapsam "…"] [--yetki-onayi-kaldir] [alanlar…]
 hb otomasyon calisma gunluk-rapor --sonuc ok|hata --ozet "rapor yazıldı"
 ```
@@ -151,6 +152,10 @@ hb otomasyon calisma gunluk-rapor --sonuc ok|hata --ozet "rapor yazıldı"
   | Linux | `crontab -l` | yorum olmayan bir satırda geçmesi |
   | `claude-scheduled` | yerelde doğrulanamaz | kayıt `plan` kalır, sonuçta not döner |
 
+- `dogrula --hepsi` bütün otomasyon kayıtlarını aynı salt okunur sorguyla sırayla doğrular. Kimlikle birlikte verilemez.
+  - Sonuç kayıt başına satır (`onceki_durum`, `durum`, `bulundu`, `not`) ve `ozet` sayıları (`toplam`, `bulundu`, `bulunamadi`, `hata`, `aktif_edilen`, `plana_cekilen`, `durumlar`) döner.
+  - Bulunamayan `aktif` kayıt tek kayıttaki kurala göre `plan`'a çekilir. `--aktif-et` kurallara uyanları aktif eder.
+  - Bir kaydın hatası (ör. okunamayan not) diğerlerini durdurmaz; o kayıt `status: hata` ile listelenir ve çıkış kodu 1 olur.
 - `calisma` şunları günceller: `son_calisma` (ISO zaman), `son_sonuc`, `hata_sayisi` (`hata` sonuçlarının toplamı) ve `## Calismalar` bölümüne bir satır.
 - `hb doktor` doğrulanmamış `aktif` kaydı (ör. elle düzenlenmiş) sorun olarak bildirir.
 
@@ -270,11 +275,81 @@ Ayrıntı ve iki cihaz kurulumu: [CIHAZLAR.md](../CIHAZLAR.md). Özet:
 - **`durum`** salt okunurdur: `--no-optional-locks status`, son fetch'e göre ileride/geride sayıları, süren işlem ve çakışan dosyalar. Uzak depoya bağlanmaz.
 - Cihaz başına ayarlar (git dizini, uzak depo, gizlilik sonucu) `%USERPROFILE%\.hamzabeyin\senkron.json` dosyasında vault yoluna göre tutulur. Bu dosya vault'a girmez.
 
+### Günlük bakım
+
+```
+hb gunluk               # = hb gunluk calistir
+```
+
+- Modül: `template/.claude/scripts/beyin_v3_gunluk.py` (stdlib). `hb` ayrıştırıcısına `beyin_v3_hamzabeyin.add_parser` içinden eklenir; modül eksik ya da bozuksa diğer `hb` komutları çalışmaya devam eder.
+- Sırayla dört adım çalışır. Her adım bağımsızdır: biri hata verirse diğerleri yine çalışır.
+
+  | Adım | Ne yapar | `status` |
+  |---|---|---|
+  | `doktor` | `hb doktor` özeti (ilk 20 sorun/uyarı) | `sorun`, `uyari` ya da `ok` |
+  | `otomasyon_dogrula` | `hb otomasyon dogrula --hepsi` (`--aktif-et` olmadan) | kayıt hatası `hata`, plan'a çekilen varsa `uyari` |
+  | `yedek` | `hb yedek al --tut 14` (varsayılan yedek klasörü) | `ok` |
+  | `senkron_durum` | `hb senkron durum` (yalnız senkron kuruluysa) | kurulu değilse `atlandi`, çakışma varsa `uyari` |
+
+  Yakalanan bir istisna adımı `status: hata` ve `hata` metniyle kapatır.
+- Hiçbir dış sisteme yazmaz ve ağa çıkmaz. Zamanlayıcı sorguları salt okunurdur. Senkron durumu yalnız yerel git sorgusudur; fetch ya da push yapmaz.
+  - Vault'a yazılanlar yalnız otomasyon kayıtlarıdır: her kaydın `dogrulama` alanı güncellenir. Bulunamayan `aktif` kaydın `durum` alanı `plan` olur.
+  - Vault dışına yazılanlar: yedek zip'i ve rapor.
+- Tek bir JSON rapor döner: `adimlar` (adım başına `ad`, `status`, ayrıntı), `ozet` (adım → status), `rapor`, `silinen_eski_raporlar`.
+  - Bütün adımlar `ok` ya da `atlandi` ise rapor `status: ok`, değilse `uyari` olur.
+  - **Çıkış kodu** yalnız bir adım `hata` ya da `sorun` ise ve rapor yazılamazsa 1'dir. Uyarılar (doktor uyarısı, plan'a çekilen otomasyon, senkron çakışması) raporlanır ama çıkış kodu 0 kalır.
+- Rapor vault dışında `<HamzaBeyin klasörü>/gunluk/YYYY-MM-DD-<vault anahtarı>.json` olarak saklanır.
+  - Klasör: Windows'ta `%USERPROFILE%\.hamzabeyin\gunluk`, macOS'ta `~/Library/Application Support/hamzabeyin/gunluk`, Linux'ta `$XDG_DATA_HOME/hamzabeyin/gunluk`.
+  - Vault anahtarı, çözümlenmiş vault yolunun SHA-256 özetinin ilk 8 onaltılık karakteridir (`beyin_v3_gunluk.vault_anahtari`). Böylece aynı makinedeki iki vault birbirinin raporunu ezmez.
+  - Aynı gün yeniden çalışırsa dosya atomik olarak yenilenir. **Vault başına** en yeni 30 rapor tutulur. Başka vault'ların raporlarına ve desene uymayan dosyalara dokunulmaz.
+  - Klasör vault ya da bir senkron klasörü içindeyse rapor yazılmaz, `rapor_hatasi` döner ve çıkış kodu 1 olur.
+
+### Günlük bakımı zamanlama
+
+```
+hb gunluk zamanla [--saat 09:00] [--python YOL] [--uygula]
+hb gunluk zamanla --kaldir [--uygula]
+```
+
+- **`--uygula` yoksa yalnız plan gösterilir**, hiçbir şey kaydedilmez ve hiçbir alt süreç çalışmaz. Plan şunları içerir: komutlar (`argv` listesi), Windows için `cmd` ve PowerShell satırları, macOS için plist metni, Linux için crontab satırı.
+- Görev `<python> <vault>/beyin.py hb gunluk` çalıştırır. Python varsayılan olarak bu yorumlayıcıdır.
+  - `--uygula` için `beyin.py` vault'ta bulunmalı ve iki yol da mutlak olmalıdır.
+  - `"`, `%`, `&`, `|`, `<`, `>`, `^` ya da satır sonu içeren yollar plan ve uygulama modunda reddedilir. Gerçek çalıştırma kabuksuzdur, ama gösterilen `cmd` satırı bu karakterlerle güvenli olmaz.
+- **Zamanlayıcı adları vault'a özgüdür** (`<anahtar>` = vault anahtarı). Böylece aynı makinedeki iki vault birbirinin görevini ezmez ya da silmez:
+
+  | Sistem | Kayıt | Zamanlayıcı adı |
+  |---|---|---|
+  | Windows | `schtasks /Create /SC DAILY /TN "HamzaBeyin Gunluk Bakim <anahtar>" /TR "\"<python>\" \"<vault>\beyin.py\" hb gunluk" /ST HH:MM /F` | `HamzaBeyin Gunluk Bakim <anahtar>` |
+  | macOS | `~/Library/LaunchAgents/com.hamzabeyin.gunluk.<anahtar>.plist`; günlük klasörü (`StandardErrorPath`) önceden açılır, ardından `launchctl bootout` (yüklüyse) ve `launchctl bootstrap gui/<uid> <plist>` | `com.hamzabeyin.gunluk.<anahtar>` |
+  | Linux | `crontab -l` + `crontab -` ile `M H * * * '<python>' '<beyin.py>' hb gunluk >/dev/null 2>&1 # hamzabeyin-gunluk-bakim-<anahtar>` | `hamzabeyin-gunluk-bakim-<anahtar>` |
+
+- **Tırnaklama (Windows):** Komutlar kabuk olmadan `subprocess` listesiyle çalışır (15 sn zaman aşımı, `check=True`). `/TR` içinde iki yol da her zaman çift tırnaklıdır, bu yüzden boşluk, Türkçe karakter (`Masaüstü`) ve tek tırnak güvenlidir. `/TR` 261 karakteri aşarsa istek reddedilir.
+  - `cmd` satırı `subprocess.list2cmdline` çıktısıdır (`\"` kaçışı).
+  - PowerShell 5.1 yerel komutlarda `\"` kaçışını bozar. Bu yüzden PowerShell satırı `schtasks.exe --% …` biçimindedir.
+- **Kayıt kontrolü (`zamanlayici_sonucu.kayit_kontrol`):** Kayıttan sonra saklanan komut geri okunur ve bu vault'un `beyin.py` yolu ile Python'u içerip içermediğine bakılır.
+  - Windows'ta `schtasks /Query /TN … /XML` ile `Command`/`Arguments` okunur.
+  - macOS'ta plist'in `ProgramArguments` alanı okunur.
+  - Linux'ta `crontab -l` ile işaretli tek satır okunur.
+  - Sonuç `farkli` ise otomasyon aktif edilmez ve çıkış kodu 1 olur. `okunamadi` yalnız bildirilir.
+- Linux'ta yalnız bu vault'un işaretiyle biten satır eklenir, değiştirilir ya da silinir. Kullanıcının diğer satırları korunur.
+- **Eski (vault anahtarsız) adlar:** `HamzaBeyin Gunluk Bakim`, `com.hamzabeyin.gunluk` ve `# hamzabeyin-gunluk-bakim` için `--uygula` (kayıt ya da `--kaldir`) şunu yapar:
+  - Görevin komut satırında **bu vault'un** `beyin.py` yolu geçiyorsa görev kaldırılır.
+  - Okunamayan ya da başka bir vault'a ait görevlere dokunulmaz. Bunlar `eski_gorev` (`dokunulmadi`, Linux'ta `silinen`/`dokunulmayan` sayıları) ile raporlanır.
+- **Otomasyon kaydı:** `--uygula` ile kayıttan sonra vault'ta `gunluk-bakim` otomasyonu yoksa oluşturulur.
+  - Değerleri: `--zamanlayici-tur schtasks|launchd|cron`, yukarıdaki vault'a özgü ad, `--dis-sistem hayir`, `--yetki vault-okuma --yetki yerel-yedek`, `--siklik "gunluk HH:MM"`.
+  - Kayıt varsa ve zamanlayıcısı ya da sıklığı farklıysa güncellenir. Eski anahtarsız adı taşıyan kayıt da bu yolla yeni ada geçer.
+  - Ardından `dogrula --aktif-et` çalışır. Böylece kayıt ancak gerçek zamanlayıcıda bulunursa `aktif` olur.
+- `--kaldir --uygula` bu vault'un görevini kaldırır (görev yoksa değişiklik yapmaz). Kayıt varsa `dogrula` çalışır ve kayıt `plan`'a döner.
+- **Bilinen sınır:** Vault anahtarı yola bağlıdır ve `gunluk-bakim` kaydı tek bir zamanlayıcı adı taşır. Senkronlanan bir vault iki cihazda farklı yollarda (ya da farklı işletim sistemlerinde) duruyorsa:
+  - Kayıt yalnız en son `zamanla --uygula` çalışan cihazda `aktif` doğrulanır.
+  - Öbür cihazın günlük `dogrula --hepsi` adımı kaydı `plan`'a çeker. Görevin kendisi iki cihazda da çalışmaya devam eder.
+
 ## Testler
 
 | Dosya | Kapsam |
 |---|---|
 | `tests/v3_hb_kayit_test.py` (18 test) | firma (ekle, liste, göster, güncelle, red durumları, geçersiz kayıt defterinin ezilmemesi ve geri alma), proje (ekle, var olan notun korunması, kapsam bağlama, bağla, liste, göster, durum özeti ve kapı), karar (ekle, değiştir zinciri, geçmiş, red durumları, katı firma listeleme, `context --firma/--tum-firmalar`), fikir, araştırma, otomasyon (`schtasks`, `launchd` ve `cron` sorgusu taklit edilir; `claude-scheduled`, dış sistem onayı, çalışma kaydı, doktor), cihaz kontrolü, alt süreç CLI'si (JSON ve çıkış kodu) |
+| `tests/v3_hb_gunluk_test.py` (21 test) | `dogrula --hepsi` (bulundu/bulunamadı/hata karışık, hata izolasyonu, kimlikle dışlama), `hb gunluk` (adım sırası, bağımsız adımlar, çıkış kodu, vault dışı ve vault başına rapor, 30 sınırı, ağ ve git çağrısı olmaması), `gunluk zamanla` plan modunun hiçbir şey yazmaması, Windows/macOS/Linux `--uygula` (zamanlayıcı taklit edilir; gerçek zamanlayıcıya görev eklenmez), vault'a özgü adlar ve aynı makinede iki vault, eski anahtarsız görevin yalnız bu vault'unki ise kaldırılması, kayıt kontrolü (`farkli` aktif etmez), launchd günlük klasörünün önceden açılması, `/TR` tırnaklaması (boşluk, Türkçe karakter, tek tırnak; Windows'ta `CommandLineToArgvW`, cmd ve PowerShell `--%` ile argv geri dönüşü), `& | < > ^` içeren yolların reddi, `gunluk-bakim` otomasyon kaydının oluşturulması ve aktif edilmesi |
 | `tests/v3_hb_yedek_test.py` (14 test) | yedek → doğrula → geri yükle turu ve hash eşitliği, SQLite kopyası, saklama sayısı (`--tut`), vault ve senkron klasörü hedeflerinin reddi, dolu hedefin ve kurcalanmış arşivin reddi, zip-slip (beş girdi biçimi), sızıntı taraması (bulgu, temiz dosya, maskeleme, yerel liste, çıkış kodu), iki çalışma ağacıyla senkron (bare uzak depo; info/exclude kapsamı, ikinci cihaz kurulumu, çift yön, farklı yerel dosyaların inceleme kapısı ve `--yerel-onayla`), çakışmada durma ve çözüm sonrası devam, red durumları, public uzak deponun reddi (`gh` taklit edilir) |
 
 Çalıştırma (izole ortam):

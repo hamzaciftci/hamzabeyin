@@ -80,6 +80,36 @@ Neden önemli: Upstream kodu kurulu bir vault'ta `beyin.py update` çalışınca
 - Modül adında rakam, büyük harf ya da `-` olamaz; olursa eski updater'lar paketi reddeder.
 - Skill ya da başka dosya dağıtmak gerekirse `allowed()`, `MANAGED_SKILL_PATHS`, `build_v3_release.py` ve installer planı birlikte genişletilir. Eski updater'lar yeni yolları reddedeceği için o sürüme geçiş bir kez `--package` ile yapılır.
 
+### 4.1 İmzalı yayın (HB-02, KARARLAR T-22)
+
+Güncelleyici yalnız Ed25519 ile imzalanmış paketi kurar. İmza `beyin-v3-<VERSION>.zip.sig` varlığındadır ve `beyin_v3_imza.RELEASE_KEYS` içindeki gömülü anahtarlardan biriyle doğrulanmalıdır. İmza paket adını da kapsar, yani bir imza başka bir dosyaya taşınamaz. İmzasız ya da doğrulanamayan paket indirildiği yerde reddedilir ve diske yazılmaz.
+
+Yayın akışı:
+
+1. `VERSION` ve `docs/v3/releases/<VERSION>.md` güncellenir, `main`'e push edilir.
+2. CI derler ve doğrular: `gh workflow run release.yml -f publish=true` bütün platform matrisini, yükseltme, geri alma ve kurtarma denetimlerini çalıştırır ve release'i **taslak** olarak açar. CI hiçbir zaman imza atmaz ve release'i "latest" yapmaz; bunu koruma testi kilitler.
+3. Bakımcının makinesinde imzala ve yayınla:
+
+   ```
+   python scripts/hb_release_yayinla.py            # plan: engeller, varlıklar, anahtar
+   python scripts/hb_release_yayinla.py --uygula
+   ```
+
+   Betik şu adımları yürütür:
+   1. Taslaktaki baytları indirir.
+   2. Baytları CI'ın yazdığı `.sha256` ile karşılaştırır.
+   3. Yerel anahtarla imzalar. Anahtar gömülü listede değilse durur.
+   4. `.sig` dosyasını yükler ve release'i yayınlar.
+   5. Paketi gerçek güncelleyici yoluyla (`_download`: boyut, digest, `.sha256`, imza) herkese açık API'den yeniden indirir ve doğrular.
+
+Anahtar yönetimi:
+
+- Gizli anahtar `~/.hamzabeyin/release-imza/ed25519.seed` dosyasındadır. Dosya yalnız sahibine açıktır. Depoda, vault'ta ve CI'da bulunmaz. Bir parola yöneticisine yedeklenmelidir.
+- Anahtar ilk kez `python scripts/hb_release_imzala.py anahtar-olustur` ile üretilir. Açık anahtar `RELEASE_KEYS` listesine eklenir.
+- Anahtar değişimi: yeni açık anahtar eskisiyle birlikte listeye eklenip bir sürüm yayınlanır, sonraki sürümde eski anahtar çıkarılır.
+- Anahtar kaybolursa: yeni anahtarla imzalanan paketi eski kurulumlar reddeder. Bu kurulumlar bir kez kaynaktan (`install_v3.py`) ya da `--package` ile güncellenir.
+- `beyin.py update --package <zip>` yerel bir dosyayı kurar ve **imza denetimi yapmaz** (upstream davranışı). Yalnız kendi derlediğin ya da `hb_release_imzala.py dogrula` ile denetlediğin paket için kullanılır.
+
 ## 5. Mevcut upstream kurulumundan fork'a ilk geçiş
 
 Kurulu vault'taki updater hâlâ upstream'i okur (bootstrap sorunu). Bu yüzden geçiş **bir kez yerel paketle** yapılır. Bundan sonra vault'un updater'ı fork'u okur.

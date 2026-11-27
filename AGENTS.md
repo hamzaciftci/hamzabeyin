@@ -18,4 +18,5 @@ Bu depo HamzaBeyin'in **kaynak kodudur** ve public bir repodur. Kişisel vault b
   - HamzaBeyin testleri: `python -m unittest discover -s tests -p "v3_hb_*test.py"` ve `tests/v3_merkez_test.py`.
 - **Satır sonları:** Kaynak dosyalar LF olmalıdır. Windows'ta Python ile metin modunda yazarken dikkat et.
 - **Sürümler:** `<upstream>.1xx` şeması kullanılır (ör. `3.15.100`). Upstream birleştirme akışı [docs/hamzabeyin/GUNCELLEME.md](docs/hamzabeyin/GUNCELLEME.md) dosyasında.
+- **Yayın:** Release'ler Ed25519 ile imzalanır. CI yalnız taslak açar; imza ve yayın bakımcı makinesinde `scripts/hb_release_yayinla.py` ile yapılır ([GUNCELLEME.md](docs/hamzabeyin/GUNCELLEME.md) §4.1). Gizli anahtar depoya, vault'a ya da CI'a girmez.
 - **Kararlar:** Teknik kararlar [docs/hamzabeyin/KARARLAR.md](docs/hamzabeyin/KARARLAR.md) dosyasına eklenir; eski kararlar silinmez.

@@ -58,6 +58,7 @@ CAKISMA_ISARETI = re.compile(r'^(<{7}|>{7})( |$)', re.M)
 # knowledge/v3/selftest.json insan yazimidir ve izlenir.
 GIT_HARIC = (
     '.beyin-runtime.json', '.beyin-version', '/beyin.py', '/Beyni Guncelle.cmd', '/Beyni Guncelle.command',
+    '/Beyni Güncelle.sh', '/Beyni Güncelle.command', '/Beyni Güncelle.desktop',  # macOS/Linux launchers
     '.claude/scripts/', '.claude/settings.local.json', '.claude/hermes-plugin/', '.codex/', '.agents/hooks.json',
     '.omp/', '.opencode/', '.kiro/', '.pi/', '.obsidian/workspace*.json', '.beyin-note-write/', '.presence/',
     '*.lock', '**/.ham/', '/daily/v3/', '/knowledge/v3/*', '!/knowledge/v3/selftest.json',
@@ -81,7 +82,7 @@ def _id(value):
 def add_parser(sub):
     """`hb` alt komutunu ust CLI'ye ekler. Ust parser'in sinifi (JSON hata davranisi) devralinir."""
     hb = sub.add_parser('hb', help='HamzaBeyin kayitlari: firma, proje, karar, fikir, arastirma, otomasyon, yedek, '
-                                   'cihaz, doktor, sizinti-tara, senkron, calisma-sistemi')
+                                   'cihaz, doktor, sizinti-tara, senkron, calisma-sistemi, gunluk')
     alan = hb.add_subparsers(dest='hb_alan', required=True, metavar='ALAN')
 
     def eylemler(name, help_text):
@@ -221,7 +222,8 @@ def add_parser(sub):
     p.add_argument('--sonuc', choices=('ok', 'hata'), required=True)
     p.add_argument('--ozet', required=True, help='Kisa sonuc ozeti')
     p = otomasyon.add_parser('dogrula', help='Gorevi gercek OS zamanlayicisinda ara (hicbir zamanlayici girdisi olusturmaz)')
-    p.add_argument('id', type=_id)
+    p.add_argument('id', type=_id, nargs='?', help='Otomasyon kimligi (--hepsi ile verilmez)')
+    p.add_argument('--hepsi', action='store_true', help='Butun otomasyon kayitlarini dogrula; biri hata verse de digerleri devam eder')
     p.add_argument('--aktif-et', action='store_true', help='Bulunursa (ve yetki kurali saglaniyorsa) durumu aktif yap')
 
     # yedek
@@ -279,6 +281,13 @@ def add_parser(sub):
     p.add_argument('--proje', type=_id, required=True, help='HamzaBeyin proje kimligi')
     p.add_argument('--kaldir', action='store_true', help='Blogu ve kurulumun ekledigi @AGENTS.md satirini kaldir')
     p.add_argument('--uygula', action='store_true', help='Gercekten yaz')
+
+    # gunluk bakim (beyin_v3_gunluk): eksik/bozuk modul diger hb komutlarini durdurmaz.
+    try:
+        import beyin_v3_gunluk
+        beyin_v3_gunluk.add_parser(alan)
+    except Exception:
+        pass
     return hb
 
 
@@ -1346,6 +1355,10 @@ def otomasyon(baglam, args):
         result = baglam.not_olustur(source, body, meta)
         return {'status': 'ok', 'eylem': 'eklendi', 'id': args.id, 'source': source, 'durum': 'plan',
                 'sha256': result.get('sha256')}
+    if eylem == 'dogrula' and (args.hepsi == bool(args.id)):
+        raise HbHatasi('dogrula icin ya bir otomasyon kimligi ya da --hepsi verilmeli (ikisi birden degil)')
+    if eylem == 'dogrula' and args.hepsi:
+        return otomasyon_dogrula_hepsi(baglam, args.aktif_et)
     record = _bul(baglam.vault, 'automation', args.id)
     if eylem == 'guncelle':
         changes = _otomasyon_degisiklikleri(args, record)
@@ -1449,6 +1462,35 @@ def _otomasyon_dogrula(baglam, record, aktif_et):
     if aktif_et and engel:
         out['aktif_edilmedi'] = engel
     return out
+
+
+def otomasyon_dogrula_hepsi(baglam, aktif_et=False):
+    """Butun otomasyon kayitlarini sirayla dogrular; bir kaydin hatasi digerlerini durdurmaz.
+
+    (sonuc, cikis kodu): kayit basina sonuc ve ozet sayilar; herhangi bir kayit hata verirse cikis 1."""
+    sonuclar = []
+    ozet = {'toplam': 0, 'bulundu': 0, 'bulunamadi': 0, 'hata': 0, 'aktif_edilen': 0, 'plana_cekilen': 0,
+            'durumlar': {}}
+    for record in kayitlar(baglam.vault, 'otomasyonlar', 'automation'):
+        ozet['toplam'] += 1
+        onceki = record.get('durum')
+        try:
+            out = _otomasyon_dogrula(baglam, record, aktif_et)
+        except Exception as exc:
+            ozet['hata'] += 1
+            sonuclar.append({'id': record.get('id'), 'source': record.get('source'), 'status': 'hata',
+                             'hata': type(exc).__name__ + ': ' + str(exc)[:300], 'durum': onceki})
+            ozet['durumlar'][str(onceki)] = ozet['durumlar'].get(str(onceki), 0) + 1
+            continue
+        ozet['bulundu' if out['bulundu'] else 'bulunamadi'] += 1
+        if out['durum'] == 'aktif' and onceki != 'aktif':
+            ozet['aktif_edilen'] += 1
+        if onceki == 'aktif' and out['durum'] != 'aktif':
+            ozet['plana_cekilen'] += 1
+        ozet['durumlar'][str(out['durum'])] = ozet['durumlar'].get(str(out['durum']), 0) + 1
+        sonuclar.append(dict(out, onceki_durum=onceki))
+    return ({'status': 'ok' if not ozet['hata'] else 'hata', 'eylem': 'hepsi-dogrulandi', 'ozet': ozet,
+             'sonuclar': sonuclar}, 1 if ozet['hata'] else 0)
 
 
 # ---------------------------------------------------------------- yedek
@@ -2094,11 +2136,7 @@ def senkron_kur(vault, uzak, git_dir=None, onayla_gizlilik=False):
         _git(git_dir, vault, 'config', 'user.name', 'hamzabeyin ' + socket.gethostname())
     if yeni:
         _git(git_dir, vault, 'symbolic-ref', 'HEAD', 'refs/heads/main')
-    info = git_dir / 'info'
-    info.mkdir(exist_ok=True)
-    _atomik(info / 'exclude', '# HamzaBeyin: makineye ozgu ve yeniden uretilebilir yollar (vault\'a dosya yazilmaz)\n' +
-            '\n'.join(GIT_HARIC) + '\n')
-    _atomik(info / 'attributes', '\n'.join(GIT_NITELIKLER) + '\n')
+    _git_kurallari_yaz(git_dir)
     if _git(git_dir, vault, 'remote', 'get-url', 'origin', check=False).returncode:
         _git(git_dir, vault, 'remote', 'add', 'origin', uzak.strip())
     else:
@@ -2199,6 +2237,15 @@ def _gonderim_engeli(git_dir, vault, entry, gizlilik_sor=True):
     return None
 
 
+def _git_kurallari_yaz(git_dir):
+    """info/exclude ve info/attributes: kurulumda ve her senkronda guncel listeyle yeniden yazilir."""
+    info = Path(git_dir) / 'info'
+    info.mkdir(exist_ok=True)
+    _atomik(info / 'exclude', '# HamzaBeyin: makineye ozgu ve yeniden uretilebilir yollar (vault\'a dosya yazilmaz)\n' +
+            '\n'.join(GIT_HARIC) + '\n')
+    _atomik(info / 'attributes', '\n'.join(GIT_NITELIKLER) + '\n')
+
+
 def senkron_calistir(vault, state, load_sync, yerel_onayla=False):
     vault = Path(vault).resolve()
     entry = senkron_ayari(vault)
@@ -2207,6 +2254,7 @@ def senkron_calistir(vault, state, load_sync, yerel_onayla=False):
     git_dir = Path(entry['git_dir'])
     if not (git_dir / 'HEAD').is_file():
         raise HbHatasi('git dizini bulunamadi: ' + str(git_dir))
+    _git_kurallari_yaz(git_dir)  # eski kurulumlar da guncel haric listesini alir
     host = socket.gethostname()
     adimlar = []
     if entry.get('inceleme'):
@@ -2333,6 +2381,9 @@ def run(args, vault, state, load_sync):
         code = 0 if result['status'] == 'ok' else 1
     elif alan == 'sizinti-tara':
         result, code = sizinti_tara(baglam.vault, args.yol, args.kelimeler)
+    elif alan == 'gunluk':
+        import beyin_v3_gunluk
+        result, code = beyin_v3_gunluk.run(baglam, args)
     else:
         result = ALANLAR[alan](baglam, args)
         code = 0

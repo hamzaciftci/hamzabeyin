@@ -82,7 +82,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Allow the complete test suite and downstream checks on slower native runners.
     # The 15-minute Linux budget timed out during the suite in run 43239032499.
-    timeout-minutes: ${{ matrix.os == 'windows-latest' && 60 || 30 }}
+    # HAMZABEYIN: the fork suite takes 54-56 min on Windows (see v3.yml); keep the same headroom.
+    timeout-minutes: ${{ matrix.os == 'windows-latest' && 90 || 45 }}
     strategy:
       fail-fast: false
       matrix:
@@ -140,7 +141,11 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: v3-release-bundle
-      - name: Publish the verified bytes without replacing a release
+      # HAMZABEYIN: HB-02 the release is created as a DRAFT here. The maintainer signs the exact CI bytes
+      # on their own machine and publishes with scripts/hb_release_yayinla.py, which uploads <zip>.sig,
+      # makes the release latest and verifies it through the updater (signature included). The private
+      # signing key never enters CI; an unsigned release is refused by every updater.
+      - name: Create the verified bytes as a draft release (never replacing one)
         run: |
           set -euo pipefail
           if gh release view "v$VERSION" >/dev/null 2>&1; then
@@ -148,8 +153,7 @@ jobs:
             exit 1
           fi
           gh release create "v$VERSION" "dist/beyin-v3-$VERSION.zip" "dist/beyin-v3-$VERSION.zip.sha256" --target "$GITHUB_SHA" --title "HamzaBeyin v$VERSION" --notes-file "docs/v3/releases/$VERSION.md" --draft
-          gh release edit "v$VERSION" --draft=false --latest
-      - name: Download published assets and verify again
+      - name: Download the draft assets and verify again
         run: |
           set -euo pipefail
           gh release download "v$VERSION" --pattern 'beyin-v3-*.zip*' --dir published
@@ -158,18 +162,10 @@ jobs:
           python scripts/verify_v3_release.py --package "published/beyin-v3-$VERSION.zip" --baseline baseline/beyin-v3-3.1.0.zip
           python scripts/verify_v3_release.py --package "published/beyin-v3-$VERSION.zip" --baseline baseline/cad7953-3.0.2.zip
           python - <<'PY'
-          import os, sys, tempfile
-          from pathlib import Path
+          import os, sys
           sys.path.insert(0, 'template/.claude/scripts')
           import beyin_v3_releases as r
-          import beyin_v3_update as u
           # HAMZABEYIN: the updater must read the repository this workflow just published to.
           assert r.RELEASE_REPO == os.environ['GITHUB_REPOSITORY'], (r.RELEASE_REPO, os.environ['GITHUB_REPOSITORY'])
-          metadata, _ = r.fetch_metadata()
-          assert metadata['version'] == os.environ['VERSION']
-          with tempfile.TemporaryDirectory() as folder:
-              package, version = u._download(folder)
-              assert version == os.environ['VERSION']
-              assert package.read_bytes() == Path('dist/beyin-v3-' + version + '.zip').read_bytes()
-          print('Published latest release and external digest verified.')
+          print('Draft created; sign and publish locally: python scripts/hb_release_yayinla.py --uygula')
           PY

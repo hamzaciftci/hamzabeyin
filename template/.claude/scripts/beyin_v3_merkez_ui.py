@@ -1,5 +1,9 @@
 """Script and style of the HamzaBeyin control center (beyin_v3_merkez.py), shipped as Python text.
 
+The write forms (add or supersede a decision, add or update an idea, record an automation run)
+are built only when the panel is not read-only, post through BeyinWeb.api (X-Beyin-CSRF) with the
+active firm filter as `suzgec`, and send back the sha256 the list showed for every change.
+
 Loaded by the local panel as same-origin /merkez.js and /merkez.css after its own app.js, so the
 strict CSP needs nothing inline. The script reuses window.BeyinWeb (api with CSRF, el, bosalt,
 bildir, zaman, gorunumEkle) and builds every node with textContent: vault text never becomes
@@ -79,6 +83,11 @@ dialog.mz-dialog::backdrop { background: rgba(0, 0, 0, .45); }
 .mz-dialog pre { margin: 0; padding: 14px; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; }
 .mz-filtre { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
 .mz-filtre label { display: flex; gap: 6px; align-items: center; color: var(--soluk); font-size: 12px; }
+form.form.mz-yazma { margin: 8px 0 0; padding: 10px; background: var(--panel-2); }
+form.form.mz-yazma textarea { resize: vertical; }
+.mz-yazma .mz-dugmeler { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; grid-column: 1 / -1; }
+.mz-yazma .mz-ipucu { color: var(--soluk); font-size: 12px; grid-column: 1 / -1; margin: 0; }
+.mz-ekle { margin-bottom: 14px; }
 @media (max-width: 760px) {
   main { padding: 16px; }
   .yan { gap: 10px; padding: 12px 16px; }
@@ -175,6 +184,134 @@ MERKEZ_JS = r"""
     } catch (error) { p.metin.textContent = error.message; }
   }
 
+  // --- yazma formları --------------------------------------------------------
+  // Salt okunur modda hiçbir form kurulmaz; sunucu da her yazmayı 403 ile reddeder.
+  const YAZMA = !B.saltOkunur;
+  let KAPSAM = '';  // yazma kapsamı: listelerde kenar çubuğu süzgeci, firma ve proje sayfasında o firma
+  const SONUC = { ok: 'Başarılı', hata: 'Hata' };
+  function satirlar(metin) { return String(metin || '').split('\n').map(function (s) { return s.trim(); }).filter(Boolean); }
+  function virgulle(metin) { return String(metin || '').split(',').map(function (s) { return s.trim(); }).filter(Boolean); }
+  function etiketli(etiket, girdi, genis) { return el('label', { class: genis ? 'genis' : null }, etiket, girdi); }
+  function metinKutusu(ad, sinir, secenek) {
+    secenek = secenek || {};
+    return el(secenek.cok ? 'textarea' : 'input', { name: ad, maxLength: sinir, required: !!secenek.zorunlu,
+      rows: secenek.cok ? (secenek.satir || 3) : null, placeholder: secenek.ipucu || null });
+  }
+  function secimKutusu(ad, sozluk, secili, bosEtiket) {
+    const kutu = el('select', { name: ad });
+    if (bosEtiket !== undefined) { kutu.append(el('option', { value: '', text: bosEtiket })); }
+    Object.keys(sozluk).forEach(function (k) { kutu.append(el('option', { value: k, text: sozluk[k], selected: k === secili })); });
+    return kutu;
+  }
+  function firmaSecimi(secili) {
+    const sozluk = {};
+    firmaListesi.forEach(function (f) { sozluk[f.id] = (f.kati ? '🔒 ' : '') + f.ad; });
+    return secimKutusu('firma', sozluk, secili, 'Firmasız (ya da projenin firması)');
+  }
+  function acilirForm(dugmeMetni, kur) {
+    const form = el('form', { class: 'form mz-yazma', hidden: true, autocomplete: 'off' });
+    const ac = el('button', { type: 'button', class: 'ikincil', text: dugmeMetni, 'aria-expanded': 'false' });
+    const kaydet = el('button', { type: 'submit', text: 'Kaydet' });
+    const vazgec = el('button', { type: 'button', class: 'ikincil', text: 'Vazgeç' });
+    function goster(acik) { form.hidden = !acik; ac.setAttribute('aria-expanded', acik ? 'true' : 'false'); }
+    ac.addEventListener('click', function () { goster(form.hidden); });
+    vazgec.addEventListener('click', function () { goster(false); });
+    const gonderim = kur(form);
+    form.append(el('div', { class: 'mz-dugmeler' }, kaydet, vazgec));
+    form.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      kaydet.disabled = true;
+      try {
+        const mesaj = await gonderim();
+        bildir(mesaj);
+        window.dispatchEvent(new Event('hashchange'));
+      } catch (error) {
+        bildir(error.message, true);
+        kaydet.disabled = false;
+      }
+    });
+    return { dugme: ac, form: form };
+  }
+  function yaz(yol, veri) { return api(yol, Object.assign({ suzgec: KAPSAM }, veri)); }
+  function kararEkleFormu() {
+    return acilirForm('Karar ekle', function (form) {
+      form.append(etiketli('Başlık', metinKutusu('baslik', 160, { zorunlu: true })),
+        etiketli('Proje', metinKutusu('proje', 63, { ipucu: 'ör. kuzey-site' })),
+        etiketli('Firma', firmaSecimi(KAPSAM)),
+        etiketli('Etiketler', metinKutusu('etiketler', 400, { ipucu: 'virgülle ayırın' })),
+        etiketli('Karar', metinKutusu('karar', 4000, { cok: true, zorunlu: true }), true),
+        etiketli('Gerekçe', metinKutusu('gerekce', 4000, { cok: true }), true),
+        etiketli('Alternatifler (satır başına bir)', metinKutusu('alternatifler', 3000, { cok: true, satir: 2 }), true),
+        etiketli('Kaynaklar (kasa içi yol, satır başına bir)', metinKutusu('kaynaklar', 6000, { cok: true, satir: 2, ipucu: 'notes/ornek.md' }), true),
+        el('p', { class: 'mz-ipucu', text: 'Kayıt hb karar ekle ile kararlar/ altına yazılır.' }));
+      return async function () {
+        const s = await yaz('/api/merkez/karar/ekle', { baslik: form.baslik.value, karar: form.karar.value, gerekce: form.gerekce.value,
+          proje: form.proje.value.trim(), firma: form.firma.value, alternatifler: satirlar(form.alternatifler.value),
+          kaynaklar: satirlar(form.kaynaklar.value), etiketler: virgulle(form.etiketler.value) });
+        return 'Karar eklendi: ' + s.id;
+      };
+    });
+  }
+  function kararDegistirFormu(o) {
+    return acilirForm('Değiştir', function (form) {
+      form.append(etiketli('Yeni karar metni', metinKutusu('karar', 4000, { cok: true, zorunlu: true }), true),
+        etiketli('Gerekçe', metinKutusu('gerekce', 4000, { cok: true, satir: 2 }), true),
+        etiketli('Alternatifler (satır başına bir)', metinKutusu('alternatifler', 3000, { cok: true, satir: 2 }), true),
+        etiketli('Yeni başlık (boşsa aynı kalır)', metinKutusu('baslik', 160, { ipucu: o.baslik || '' })),
+        el('p', { class: 'mz-ipucu', text: 'Eski karar silinmez: durumu "değişti" olur ve yenisine bağlanır.' }));
+      return async function () {
+        const s = await yaz('/api/merkez/karar/degistir', { id: o.id, sha256: o.sha256, karar: form.karar.value,
+          gerekce: form.gerekce.value, alternatifler: satirlar(form.alternatifler.value), baslik: form.baslik.value });
+        return 'Karar değiştirildi: ' + s.id;
+      };
+    });
+  }
+  function fikirEkleFormu() {
+    return acilirForm('Fikir ekle', function (form) {
+      form.append(etiketli('Başlık', metinKutusu('baslik', 160, { zorunlu: true })),
+        etiketli('Tür', secimKutusu('tur', FIKIR_TURU, 'is')),
+        etiketli('Durum', secimKutusu('durum', FIKIR, 'ham')),
+        etiketli('Proje', metinKutusu('proje', 63)),
+        etiketli('Firma', firmaSecimi(KAPSAM)),
+        etiketli('Etiketler', metinKutusu('etiketler', 400, { ipucu: 'virgülle ayırın' })),
+        etiketli('Açıklama', metinKutusu('aciklama', 4000, { cok: true }), true),
+        etiketli('Not (geçmişe tarihli satır)', metinKutusu('not', 500), true));
+      return async function () {
+        const s = await yaz('/api/merkez/fikir/ekle', { baslik: form.baslik.value, tur: form.tur.value, durum: form.durum.value,
+          proje: form.proje.value.trim(), firma: form.firma.value, aciklama: form.aciklama.value, not: form.not.value,
+          etiketler: virgulle(form.etiketler.value) });
+        return 'Fikir eklendi: ' + s.id;
+      };
+    });
+  }
+  function fikirGuncelleFormu(o) {
+    return acilirForm('Durumu güncelle', function (form) {
+      form.append(etiketli('Durum', secimKutusu('durum', FIKIR, o.durum)),
+        etiketli('Tür', secimKutusu('tur', FIKIR_TURU, o.fikir_turu)),
+        etiketli('Not', metinKutusu('not', 500, { ipucu: 'ör. pazar araştırması' }), true));
+      return async function () {
+        const veri = { id: o.id, sha256: o.sha256, not: form.not.value };
+        if (form.durum.value !== (o.durum || '')) { veri.durum = form.durum.value; }
+        if (form.tur.value !== (o.fikir_turu || '')) { veri.tur = form.tur.value; }
+        await yaz('/api/merkez/fikir/guncelle', veri);
+        return 'Fikir güncellendi.';
+      };
+    });
+  }
+  function calismaFormu(o) {
+    return acilirForm('Çalışma sonucu gir', function (form) {
+      form.append(etiketli('Sonuç', secimKutusu('sonuc', SONUC, 'ok')),
+        etiketli('Özet', metinKutusu('ozet', 500, { zorunlu: true, ipucu: 'ör. rapor yazıldı' }), true),
+        el('p', { class: 'mz-ipucu', text: 'hb otomasyon calisma ile son çalışma, sonuç ve hata sayısı güncellenir.' }));
+      return async function () {
+        await yaz('/api/merkez/otomasyon/calisma', { id: o.id, sha256: o.sha256, sonuc: form.sonuc.value, ozet: form.ozet.value });
+        return 'Çalışma sonucu kaydedildi.';
+      };
+    });
+  }
+  function yazilabilir(o, kok) { return YAZMA && !!o.sha256 && typeof o.kaynak === 'string' && o.kaynak.indexOf(kok) === 0; }
+  function ekleAlani(form) { return el('div', { class: 'mz-ekle' }, form.dugme, form.form); }
+
   // --- öğe satırları --------------------------------------------------------
   function ogeSatiri(o, secenek) {
     secenek = secenek || {};
@@ -203,6 +340,7 @@ MERKEZ_JS = r"""
       eylem.append(dugme);
     }
     li.append(eylem);
+    if (secenek.yazma) { eylem.append(secenek.yazma.dugme); li.append(secenek.yazma.form); }
     return li;
   }
   function liste(ogeler, bosMetin, cizici) {
@@ -229,7 +367,8 @@ MERKEZ_JS = r"""
     if (k.onceki && k.onceki.length) { zincir.push(zincirSatiri('Yerini aldığı:', k.onceki)); }
     if (k.sonraki && k.sonraki.length) { zincir.push(zincirSatiri('Yerini alan:', k.sonraki)); }
     const o = Object.assign({}, k, { durum: k.degisti && k.durum === 'aktif' ? 'degisti' : k.durum });
-    return ogeSatiri(o, { tur: false, durumlar: KARAR, ek: zincir });
+    const yazma = o.durum === 'aktif' && yazilabilir(o, 'kararlar/') ? kararDegistirFormu(o) : null;
+    return ogeSatiri(o, { tur: false, durumlar: KARAR, ek: zincir, yazma: yazma });
   }
   function zincirSatiri(etiket, kayitlar) {
     const satir = el('div', { class: 'mz-zincir' }, el('span', { text: etiket }));
@@ -241,7 +380,8 @@ MERKEZ_JS = r"""
     return satir;
   }
   function fikirSatiri(f) {
-    return ogeSatiri(f, { tur: false, durumlar: FIKIR, bilgi: [['Tür', FIKIR_TURU[f.fikir_turu] || f.fikir_turu]] });
+    return ogeSatiri(f, { tur: false, durumlar: FIKIR, bilgi: [['Tür', FIKIR_TURU[f.fikir_turu] || f.fikir_turu]],
+      yazma: yazilabilir(f, 'fikirler/') ? fikirGuncelleFormu(f) : null });
   }
   function arastirmaSatiri(a) {
     const ek = [];
@@ -259,7 +399,8 @@ MERKEZ_JS = r"""
       o.dis_sistem ? rozet(o.onay ? 'Dış sistem · onaylı' + (o.onay_kim ? ' (' + o.onay_kim + ')' : '') : 'Dış sistem · onay bekliyor', o.onay ? 'iyi' : 'kotu') : null)];
     if (o.amac) { ek.push(el('div', { class: 'ozet', text: o.amac })); }
     return ogeSatiri(Object.assign({}, o, { durum: null }), { tur: false, ek: ek, bilgi: [['Zamanlayıcı', o.zamanlayici || 'yok'],
-      ['Sıklık', o.siklik], ['Son çalışma', o.son_calisma ? zaman(o.son_calisma) : null], ['Son sonuç', o.son_sonuc], ['Fayda', o.fayda]] });
+      ['Sıklık', o.siklik], ['Son çalışma', o.son_calisma ? zaman(o.son_calisma) : null], ['Son sonuç', o.son_sonuc], ['Fayda', o.fayda]],
+      yazma: yazilabilir(o, 'otomasyonlar/') ? calismaFormu(o) : null });
   }
   function oturumSatiri(c) {
     const ust = el('div', { class: 'mz-oge-ust' }, el('strong', { text: zaman(c.zaman.replace(' ', 'T')) }), projeRozeti(c.etiket) || '', firmaRozeti(c) || '',
@@ -285,6 +426,7 @@ MERKEZ_JS = r"""
       parca = parca || [];
       // A firm or project page has its own scope; the sidebar filter applies to the lists.
       kapsam.textContent = ad === 'proje' || parca[0] ? 'Kendi kapsamı' : FIRMA ? 'Süzgeç: ' + firmaAdi(FIRMA) : 'Tüm firmalar';
+      KAPSAM = ad === 'proje' || parca[0] ? '' : FIRMA;  // firma ve proje sayfaları kendi firmasını yükleyince koyar
       iskelet(alan);
       const tekrar = function () { window.dispatchEvent(new Event('hashchange')); };
       return yukle(alan, parca, istek).catch(function (error) { if (istek === sira) { hata(alan, error, tekrar); } });
@@ -402,6 +544,7 @@ MERKEZ_JS = r"""
   async function firmaDetay(alan, kimlik, istek) {
     const v = await api(sorgu('/api/merkez/firma', { firma: '', id: kimlik }));
     if (!guncel(istek)) { return; }
+    KAPSAM = v.id || '';
     bosalt(alan);
     alan.append(el('a', { class: 'mz-geri', href: '#firmalar', text: '← Tüm firmalar' }));
     alan.append(el('div', { class: 'mz-oge-ust' }, el('h2', { text: v.ad }), rozet(v.kati ? '🔒 Katı izolasyon' : 'Açık', v.kati ? 'mz-kati' : 'iyi'),
@@ -427,6 +570,7 @@ MERKEZ_JS = r"""
     if (!kimlik) { bosalt(alan).append(bos('Proje seçilmedi.')); return; }
     const v = await api(sorgu('/api/merkez/proje', { firma: '', id: kimlik }));
     if (!guncel(istek)) { return; }
+    KAPSAM = v.firma || '';
     bosalt(alan);
     alan.append(el('a', { class: 'mz-geri', href: v.firma ? '#firmalar/' + encodeURIComponent(v.firma) : '#firmalar',
       text: '← ' + (v.firma ? (v.firma_ad || v.firma) : 'Firmalar & Projeler') }));
@@ -458,6 +602,7 @@ MERKEZ_JS = r"""
     Object.keys(KARAR).forEach(function (k) { secici.append(el('option', { value: k, text: KARAR[k] + ' (' + ((v.durumlar || {})[k] || 0) + ')', selected: k === kararDurumu })); });
     secici.addEventListener('change', function () { kararDurumu = secici.value; window.dispatchEvent(new Event('hashchange')); });
     alan.append(el('div', { class: 'mz-filtre' }, el('label', {}, 'Durum', secici)));
+    if (YAZMA) { alan.append(ekleAlani(kararEkleFormu())); }
     alan.append(liste(v.kararlar, kararDurumu ? 'Bu durumda karar yok.' : 'Henüz karar yok. kararlar/ altındaki notlar burada listelenir.', kararSatiri));
     if (v.kisaltildi) { alan.append(bos('Liste kısaltıldı.')); }
   }
@@ -470,6 +615,7 @@ MERKEZ_JS = r"""
     Object.keys(v.turler || {}).sort().forEach(function (t) { secici.append(el('option', { value: t, text: (FIKIR_TURU[t] || t) + ' (' + v.turler[t] + ')', selected: t === fikirTuru })); });
     secici.addEventListener('change', function () { fikirTuru = secici.value; window.dispatchEvent(new Event('hashchange')); });
     alan.append(el('div', { class: 'mz-filtre' }, el('label', {}, 'Tür', secici)));
+    if (YAZMA) { alan.append(ekleAlani(fikirEkleFormu())); }
     const ogeler = (v.fikirler || []).filter(function (f) { return !fikirTuru || (f.fikir_turu || 'belirsiz') === fikirTuru; });
     if (!ogeler.length) { alan.append(bos('Henüz fikir yok. fikirler/ altındaki notlar burada listelenir.')); return; }
     const durumlar = Object.keys(FIKIR);
@@ -507,7 +653,7 @@ MERKEZ_JS = r"""
   }
 
   // --- kayıt ------------------------------------------------------------------
-  kaydet('merkez', 'Merkez', 'Firmalar, projeler, açık işler, kararlar ve sistem sağlığı tek bakışta. Kaynak her zaman Markdown kasası; bu görünüm yalnız okur.', merkez, { ilk: true });
+  kaydet('merkez', 'Merkez', 'Firmalar, projeler, açık işler, kararlar ve sistem sağlığı tek bakışta. Kaynak her zaman Markdown kasası; panelden yapılan yazmalar hb komutundan geçer.', merkez, { ilk: true });
   kaydet('firmalar', 'Firmalar & Projeler', 'Kayıt defterindeki (.hamzabeyin.json) firmalar ve projeleri. Kilitli firmalar katı izolasyondadır: ajanlar onları yalnız kendi kapsamında görür.', firmalar);
   kaydet('proje', 'Proje', 'Yalnız bu projenin ve firmasının kayıtları.', proje, { gizli: true });
   kaydet('kararlar', 'Kararlar', 'Karar günlüğü: aktif, değişti ve iptal kararları, yerine geçme zinciriyle.', kararlar);

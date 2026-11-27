@@ -2177,6 +2177,23 @@ def _docx_reader():
     return module
 
 
+def _github_reader():  # HAMZABEYIN: repository cards (beyin_v3_yakala_github); None keeps the page path
+    """HAMZABEYIN: loaded like _docx_reader; the hotkey listener's lone copy simply has none."""
+    try:  # HAMZABEYIN
+        import beyin_v3_yakala_github  # HAMZABEYIN
+        return beyin_v3_yakala_github  # HAMZABEYIN
+    except ImportError:  # HAMZABEYIN
+        pass  # HAMZABEYIN
+    source = Path(__file__).resolve().with_name('beyin_v3_yakala_github.py')  # HAMZABEYIN
+    if not source.is_file():  # HAMZABEYIN
+        return None  # HAMZABEYIN
+    import importlib.util  # HAMZABEYIN
+    spec = importlib.util.spec_from_file_location('beyin_v3_yakala_github', source)  # HAMZABEYIN
+    module = importlib.util.module_from_spec(spec)  # HAMZABEYIN
+    spec.loader.exec_module(module)  # HAMZABEYIN
+    return module  # HAMZABEYIN
+
+
 def extract(vault, card, found, allow_audio=True, info=None, state=None):
     """Return (text, method, note). Prefer what is already captured, then the cheapest fetch."""
     meta, body = card['meta'], card['body']
@@ -2242,6 +2259,16 @@ def extract(vault, card, found, allow_audio=True, info=None, state=None):
         if parts:
             return '\n\n'.join(parts), 'dosya', note
         return None, 'ajan-okusun', note or 'Dosyayi ajan dogrudan okusun (gorsel, PDF ya da ikili dosya).'
+    # HAMZABEYIN: a repository link reads GitHub's API metadata and README over the guarded stdlib
+    # opener (api.github.com only, no token). Not a repository link, or an API that gave nothing
+    # (rate limit, network): the page path below runs as before and keeps the API's note.
+    github = _github_reader() if kind == 'github' and url else None  # HAMZABEYIN
+    if github is not None:  # HAMZABEYIN
+        repo = github.extract(url, _public_opener, _safe_network_url, info)  # HAMZABEYIN
+        if repo['final']:  # HAMZABEYIN
+            return repo['text'], repo['method'], repo['note']  # HAMZABEYIN
+        page = extract(vault, dict(card, meta=dict(meta, kaynak_turu='makale')), found, allow_audio, info, state)  # HAMZABEYIN
+        return github.with_page(repo, page, info)  # HAMZABEYIN
     if url:
         _safe_network_url(url)  # before npx/yt-dlp can make the first request
         info = {} if info is None else info

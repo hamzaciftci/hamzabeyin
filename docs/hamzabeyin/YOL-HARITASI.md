@@ -22,20 +22,30 @@ Durum etiketleri:
 | Yakala: güvenilmez kart işareti, `--proje` / `--firma` | tamam |
 | Kişisel vault'un geçişi (kayıt defteri, firma Threads, profil, kararlar), Codex bridge, private senkron | tamam ([TEST-SONUCLARI.md](TEST-SONUCLARI.md) §5) |
 
+## v3.15.101
+
+| Alan | Durum |
+|---|---|
+| Claude Code proje hafızalarının vault'a aktarımı (207 dosya, 29 proje, firmalarına bağlı) | tamam |
+| State'in MSIX sanallaştırmasından taşınması (`scripts/hb_state_tasi.py`) | tamam |
+| macOS / Linux ikinci cihaz betiği (`scripts/hb_mac_kurulum.sh`), CI'da iki cihazlı uçtan uca test | tamam |
+| Release imzası (Ed25519, gömülü açık anahtar), imzasız paketi reddeden güncelleyici (HB-02) | tamam |
+| İmzalı yayın akışı: CI taslak, yerel imza ve yayın (`scripts/hb_release_yayinla.py`) | tamam |
+| Kontrol merkezinde yazma eylemleri (karar, fikir, otomasyon sonucu; CSRF, revizyon, firma süzgeci) | tamam |
+| `hb otomasyon dogrula --hepsi`, `hb gunluk`, `hb gunluk zamanla` | tamam |
+| Yakala ile GitHub deposu işleme (API meta verisi ve README) | tamam |
+| Salt okunur Beyin MCP sunucusu (`beyin.py mcp`) | tamam |
+| Codex bridge'in gerçek bir oturumda doğrulanması | tamam (Codex 0.172, hook onayı) |
+
 ## Sırada
 
-1. **macOS doğrulaması:** Mac'te kurulum, `hb senkron kur` ve `hb cihaz kontrol` (bkz. [CIHAZLAR.md](CIHAZLAR.md)). Windows ortamında yapılamadı.
-2. **Fork release'i:** GitHub'da `v3.15.100` release'ini yayınlamak. Böylece `beyin.py update` fork paketini kullanabilir. Şimdilik kurulum kaynaktan yapılıyor (`scripts/install_v3.py`).
-3. **Release imzası:** minisign veya sigstore ile imza, updater'a gömülü açık anahtar (güvenlik HB-02, kalan risk).
-4. **Yakala ile GitHub deposu işleme:** README ve API meta verisi.
-5. **Kontrol merkezinde yazma eylemleri:** karar ve fikir ekleme, otomasyon çalışma sonucu girme. Bunlar CSRF ve revision kontrolüyle yapılacak.
-6. **Otomasyon takvim doğrulamasının zamanlanması:** `hb otomasyon dogrula --hepsi` komutunu günlük çalıştırmak. İlk adım bunu kendisi bir otomasyon kaydı olarak açmak.
-7. **Codex bridge doğrulaması:** bridge kuruldu. İlk gerçek Codex oturumunda bağlamın geldiği ve receipt'in yazıldığı kontrol edilecek.
-8. **State klasörünün MSIX dışına taşınması:** Claude Desktop'tan yapılan eski kurulumlarda state `Packages\…\LocalCache` altında kalıyor. Bir taşıma komutu gerekiyor (yeni yol `%USERPROFILE%\.hamzabeyin\state`, indeks yedeği ve runtime pininin güncellenmesi). O zamana kadar indeks `sync --full` ile yeniden kurulabilir, Markdown kaynağı etkilenmez.
-9. **Claude proje hafızalarının içe aktarılması:** `~/.claude/projects/*/memory` içinde vault'a henüz alınmamış projeler var. Her proje için kullanıcı onayıyla `hb proje ekle` ve ardından damıtma yapılacak.
+1. **Gerçek Mac'te ilk kurulum:** Betik CI'da macOS'ta test ediliyor. Kullanıcının kendi Mac'inde `hb_mac_kurulum.sh` ile ilk kurulum yapılacak.
+2. **MCP sunucusunu istemcilere bağlamak:** Claude Desktop, Claude Code ve Codex yapılandırmasına kullanıcının onayıyla eklenecek ([uygulama/05](uygulama/05-mcp.md)).
+3. **Yakala'da GitHub alt yolları:** `/tree/<dal>/<klasör>` için o klasörün README'si. Şimdilik ana dalın README'si alınıyor.
+4. **Günlük bakım raporlarının kontrol merkezinde gösterilmesi.**
+5. **Upstream merge:** `avenoxai/avenoxbeyin` yeni sürüm çıkardığında [GUNCELLEME.md](GUNCELLEME.md) §3 akışı uygulanacak.
 
 ## Fikir
 
-- Salt-okunur bir Beyin MCP sunucusu (istemciden bağımsız ikinci kanal).
 - Upstream'e geri katkı: kapsam dikişinin genel bir "tenant" kancası olarak önerilmesi.
 - Büyük vault için FTS indeksi. Upstream her sorguda bütün kaynak dosyaları hash'liyor (analiz 01).

@@ -201,27 +201,88 @@ def reinstall_bridge(vault: Path, plan: dict, home: Path) -> dict:
     return {'harness': plan['harness'], 'status': 'kuruldu'}
 
 
+def source_check(vault: Path, version: str | None, kaynaktan: bool) -> tuple[str, list[str]]:
+    """O-1: the move reinstalls from this source checkout. It must be the code the vault already runs:
+    same VERSION as the vault's .beyin-version and a clean git tree. --kaynaktan-kur overrides it
+    on purpose (developer use); the report then says so."""
+    try:
+        installed = (vault / '.beyin-version').read_text(encoding='utf-8').strip()
+    except OSError:
+        installed = None
+    source = (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
+    problems = []
+    if installed != source:
+        problems.append('kaynak depo surumu (' + source + ') kurulu surumle (' + str(installed) + ') ayni degil')
+    if (ROOT / '.git').exists():  # a source extracted from a release package has no git metadata
+        git = shutil.which('git')
+        dirty = subprocess.run([git, '-C', str(ROOT), 'status', '--porcelain', '--untracked-files=no'],
+                               capture_output=True, text=True, encoding='utf-8') if git else None
+        if dirty is None:
+            problems.append('git bulunamadi; kaynak deponun temiz oldugu dogrulanamadi')
+        elif dirty.returncode != 0 or dirty.stdout.strip():
+            problems.append('kaynak depoda commit edilmemis degisiklik var')
+    if problems and not kaynaktan:
+        raise TasimaHatasi('; '.join(problems) + '. Tasimayi kurulu surumun etiketinden (git checkout v' +
+                           str(installed) + ') calistir ya da bilerek --kaynaktan-kur ver.')
+    return (version or (source if kaynaktan else installed)), problems
+
+
+def _real(path: Path) -> Path:
+    """realpath of the deepest existing ancestor + the rest: a junction/symlink into a sync folder is seen."""
+    path = Path(os.path.abspath(path))
+    rest = []
+    while not path.exists() and path.parent != path:
+        rest.append(path.name)
+        path = path.parent
+    real = Path(os.path.realpath(path))
+    for name in reversed(rest):
+        real = real / name
+    return real
+
+
 def tasi(vault: Path, target: Path | None = None, version: str | None = None, home: Path | None = None,
-         apply: bool = False) -> dict:
+         apply: bool = False, kaynaktan: bool = False) -> dict:
     vault = Path(vault).resolve()
     home = Path(home) if home else Path.home()
     old = pinned_state(vault)
     target = Path(target) if target else default_target(vault, home)
     check_target(vault, old, target)
-    version = version or (ROOT / 'VERSION').read_text(encoding='utf-8').strip()
+    check_target(vault, old, _real(target))
+    version, notes = source_check(vault, version, kaynaktan)
     report = {'status': 'plan', 'vault': str(vault), 'eski_state': str(old), 'yeni_state': str(target),
               'surum': version, 'kopruler': bridge_plan(home, old)}
+    if notes:
+        report['kaynak_uyarisi'] = notes
     if not apply:
         return report
-    report['kopya'] = copy_state(old, target)
-    report['kurulum'] = {'status': run_installer(vault, target, version).get('status')}
-    if pinned_state(vault) != target and os.path.normcase(str(pinned_state(vault))) != os.path.normcase(str(target)):
+    created = not target.exists()
+    sys.path.insert(0, str(ROOT / 'template' / '.claude' / 'scripts'))
+    import beyin_v3_update  # the runtime's own writer lock: hooks and workers wait while the copy is taken
+    try:
+        with beyin_v3_update.locked(vault, old):
+            report['kopya'] = copy_state(old, target)
+    except ValueError as exc:
+        if created:
+            shutil.rmtree(target, ignore_errors=True)
+        raise TasimaHatasi('state su anda kullanimda; birkac saniye sonra yeniden dene (' + str(exc) + ')') from None
+    try:
+        report['kurulum'] = {'status': run_installer(vault, target, version).get('status')}
+    except TasimaHatasi:
+        if created and os.path.normcase(str(pinned_state(vault))) == os.path.normcase(str(old)):
+            shutil.rmtree(target, ignore_errors=True)  # nothing points at the copy yet: retry starts clean
+        raise
+    if os.path.normcase(str(pinned_state(vault))) != os.path.normcase(str(target)):
         raise TasimaHatasi('kurulumdan sonra runtime pini yeni state yolunu gostermiyor')
     report['kopruler'] = [reinstall_bridge(vault, plan, home) if plan['eylem'] == 'yeniden-kur' else plan
                           for plan in report['kopruler']]
-    report['status'] = 'tasindi'
+    failed = [b['harness'] for b in report['kopruler'] if b.get('status') == 'hata']
+    report['status'] = 'kismen' if failed else 'tasindi'
     report['not'] = ('Eski state klasoru silinmedi (geri donus icin). Birkac gun sorunsuz calistiktan sonra '
-                     'elle silinebilir: ' + str(old))
+                     'elle silinebilir: ' + str(old) + '. Acik Claude/Codex oturumlari hook komutlarini acilista '
+                     'okur: yeni state icin onlari yeniden baslat.')
+    if failed:
+        report['not'] += (' Kopru kurulamadi: ' + ', '.join(failed) + '. Elle: python <vault>/beyin.py bridge '
+                          '--harness <ad> --install --replace --project-root <kok>.')
     return report
 
 
@@ -232,14 +293,16 @@ def main(argv=None) -> int:
     parser.add_argument('--version')
     parser.add_argument('--home', type=Path, help=argparse.SUPPRESS)
     parser.add_argument('--uygula', action='store_true', help='planı uygula (varsayılan yalnız plan)')
+    parser.add_argument('--kaynaktan-kur', action='store_true',
+                        help='kaynak depo kurulu sürümden farklı ya da kirliyse de ondan kur (geliştirici)')
     args = parser.parse_args(argv)
     try:
-        report = tasi(args.vault, args.hedef, args.version, args.home, args.uygula)
+        report = tasi(args.vault, args.hedef, args.version, args.home, args.uygula, args.kaynaktan_kur)
     except (TasimaHatasi, OSError, sqlite3.Error) as exc:
         print(json.dumps({'error': type(exc).__name__, 'message': str(exc)}, ensure_ascii=False))
         return 1
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    return 0
+    return 0 if report['status'] in ('plan', 'tasindi') else 1
 
 
 if __name__ == '__main__':

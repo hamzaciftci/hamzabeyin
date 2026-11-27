@@ -47,6 +47,8 @@ UNKNOWN_PROJECT = "\x00project:"  # + key: a project value that is not a plain i
 FIRMA_KEYS = frozenset({"firma"})  # frontmatter keys compared through _key: Firma:, FIRMA: ...
 PROJECT_KEYS = frozenset({"project", "proje"})
 LASTGOOD_FILE = "hamzabeyin-registry-lastgood.json"  # state-dir copy of the last valid registry
+# A read-only process (beyin_v3_mcp) sets this: the gate then never writes the last-good copy.
+READ_ONLY = False
 PROJECT_PARENTS = ("projects", "projeler", "\U0001f3f0 300-projects", "300-projects")
 PROJECT_PARENT_SUFFIXES = ("-projects", "-projeler", "_projects", "_projeler")
 LEGAL_SUFFIXES = ("a.s.", "a.s", "as", "ltd.", "ltd", "sti.", "sti", "inc.", "inc", "llc", "gmbh", "co.", "co")
@@ -795,7 +797,7 @@ _SNAPSHOTS = {}
 def remember_registry(state_dir, registry):
     """Keep a copy of the last valid registry in the state directory (written only when it
     changed). A later corrupt registry still knows which projects and folders were a firm's."""
-    if state_dir is None or registry is None:
+    if state_dir is None or registry is None or READ_ONLY:
         return
     try:
         state_dir = Path(state_dir)

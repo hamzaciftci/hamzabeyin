@@ -960,6 +960,9 @@ def main(argv=None):
                   'mutlak bir yol degil; vault baska bir isletim sisteminden esitlenmis olabilir. Bu makinenin '
                   'varsayilan state klasoru kullaniliyor: ' + plain_text(state) + '. Kalici duzeltme: bu makinede '
                   'install_v3.py ile kur; hook komutlari da boylece bu makineye baglanir.', file=sys.stderr)
+        if argv and argv[0] == 'mcp':  # HAMZABEYIN: salt okunur MCP stdio sunucusu (beyin_v3_mcp.py)
+            import beyin_v3_mcp
+            return beyin_v3_mcp.main(['--vault', str(vault), '--state', str(state)] + argv[1:])
         if argv and argv[0] == 'yakala':
             # Optional capture tool: its own small CLI, no index or sync engine.
             import beyin_v3_yakala as yakala

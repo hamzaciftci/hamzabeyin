@@ -30,18 +30,34 @@ def default_seed() -> Path:
     return Path.home() / '.hamzabeyin' / 'release-imza' / 'ed25519.seed'
 
 
+def _current_sid() -> str:
+    system = os.environ.get('SYSTEMROOT', r'C:\Windows')
+    who = subprocess.run([os.path.join(system, 'System32', 'whoami.exe'), '/user', '/fo', 'csv', '/nh'],
+                         capture_output=True, text=True, check=True)
+    sid = who.stdout.strip().split(',')[-1].strip('"')
+    if not sid.startswith('S-1-'):
+        raise SystemExit('kullanici SID okunamadi; anahtar korunamadi')
+    return sid
+
+
 def _owner_only(path: Path) -> None:
+    """Owner-only access, verified. Windows: inheritance removed and only the user's SID granted (by SID:
+    a bare user name resolves to the computer account when both are equal), on the file and its folder;
+    the file ACL is read back and must hold exactly one entry. POSIX: 0600 file, 0700 folder."""
     if sys.platform == 'win32':
-        # Grant by SID: a bare user name resolves to the computer account when both are equal.
-        system = os.environ.get('SYSTEMROOT', r'C:\Windows')
-        who = subprocess.run([os.path.join(system, 'System32', 'whoami.exe'), '/user', '/fo', 'csv', '/nh'],
-                             capture_output=True, text=True, check=False)
-        sid = who.stdout.strip().split(',')[-1].strip('"') if who.returncode == 0 else ''
-        if sid.startswith('S-1-'):
-            subprocess.run(['icacls', str(path), '/inheritance:r', '/grant:r', '*' + sid + ':F'],
-                           capture_output=True, check=False)
+        icacls = os.path.join(os.environ.get('SYSTEMROOT', r'C:\Windows'), 'System32', 'icacls.exe')
+        sid = _current_sid()
+        subprocess.run([icacls, str(path.parent), '/inheritance:r', '/grant:r', '*' + sid + ':(OI)(CI)F'],
+                       capture_output=True, check=True)
+        subprocess.run([icacls, str(path), '/inheritance:r', '/grant:r', '*' + sid + ':F'],
+                       capture_output=True, check=True)
+        listing = subprocess.run([icacls, str(path)], capture_output=True, text=True, check=True).stdout
+        entries = [line for line in listing.splitlines()[:-1] if line.strip()]  # last line is the summary
+        if len(entries) != 1:
+            raise SystemExit('anahtar dosyasinin ACL listesi yalniz sahibine acik degil:\n' + listing)
         path.read_bytes()  # still readable by its owner, or fail loudly now rather than at release time
     else:
+        os.chmod(path.parent, 0o700)
         os.chmod(path, 0o600)
 
 
@@ -65,11 +81,17 @@ def main(argv=None) -> int:
     if args.eylem == 'anahtar-olustur':
         if seed_path.exists():
             raise SystemExit('anahtar zaten var, ustune yazilmaz: ' + str(seed_path))
-        seed_path.parent.mkdir(parents=True, exist_ok=True)
+        seed_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         seed = os.urandom(32)
-        with open(seed_path, 'x', encoding='ascii') as handle:
+        # O_EXCL + 0600: never overwritten and, on POSIX, never readable by others even briefly.
+        descriptor = os.open(seed_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, 'w', encoding='ascii') as handle:
             handle.write(seed.hex() + '\n')
-        _owner_only(seed_path)
+        try:
+            _owner_only(seed_path)
+        except (subprocess.CalledProcessError, SystemExit):
+            seed_path.unlink()  # an unprotected key is not kept
+            raise
         public = imza.public_key(seed)
         print(json.dumps({'anahtar_dosyasi': str(seed_path), 'acik_anahtar': public.hex(),
                           'anahtar_id': imza.key_id(public),

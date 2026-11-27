@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""HamzaBeyin kontrol merkezi: a read-only plugin for the local panel (`beyin.py web ac`).
+"""HamzaBeyin kontrol merkezi: a plugin for the local panel (`beyin.py web ac`).
 
-The panel imports this module optionally and merges GET_ROUTES under /api/merkez/ and STATIC
-(/merkez.js, /merkez.css); every route therefore runs behind the panel's own Host/Origin,
-session, CSRF, read-only and runtime-change checks. This module never imports the panel (the
-dependency runs one way only) and never writes a vault file: the Markdown vault stays the only
-source of truth and Obsidian the primary editor.
+The panel imports this module optionally and merges GET_ROUTES and POST_ROUTES under
+/api/merkez/ and STATIC (/merkez.js, /merkez.css); every route therefore runs behind the panel's
+own Host/Origin, session, CSRF, read-only and runtime-change checks. This module never imports
+the panel (the dependency runs one way only). The Markdown vault stays the only source of truth
+and Obsidian the primary editor: the few writes here (add or supersede a decision, add or update
+an idea, record an automation run) run the `hb` command itself, and every change carries the
+sha256 of the file the page showed, so an edit made meanwhile is a 409, never overwritten.
 
 Every read goes through the core index and MemoryStore's own gates (visibility, trust,
 sensitive folders, exclusions, source freshness), exactly as the core panel reads. On top of
@@ -21,6 +23,7 @@ that the firm registry (.hamzabeyin.json, MIMARI 3.1) decides each record's firm
 The registry API (beyin_v3_kapsam) is imported lazily; without it a small reader that follows
 MIMARI 3.2 stands in, so the panel degrades instead of failing.
 """
+import hashlib
 import importlib
 import inspect
 import json
@@ -290,6 +293,7 @@ class Baglam:
         store = core.store()
         records = store._records()
         self.toplam = len(records)
+        self.tum = records  # every index row, gates not applied: only a write's revision check reads it
         self.superseded = store._superseded_ids(records)
         eligible, self.eski = store._eligible('internal', records=records, **_gate_kwargs(store, firm))
         self.hepsi, self.firma_of, self.gizlenen = [], {}, 0
@@ -328,7 +332,9 @@ class Baglam:
                 'durum': _metin(_ilk(record, 'durum', 'status'), 40), 'proje': _metin(record.get('project'), 80),
                 'firma': firm, 'firma_ad': self.kapsam.ad(firm), 'kati': self.kapsam.kati(firm),
                 'kaynak': record.get('source'), 'obsidian': _obsidian(self.core.vault, record.get('source')),
-                'tarih': _metin(_ilk(record, 'tarih', 'updated_at', 'created_at', 'created', 'modified'), 40)}
+                'tarih': _metin(_ilk(record, 'tarih', 'updated_at', 'created_at', 'created', 'modified'), 40),
+                # the revision a change request carries back (a 409 when the file changed meanwhile)
+                'sha256': record.get('source_sha256') if isinstance(record.get('source_sha256'), str) else None}
 
     def projeler(self, firm=None):
         """Registry projects, proje notes and projects named by open work, each with its firm."""
@@ -716,6 +722,306 @@ def kayit(core, query):
     return dict(b.oge(record), metin=text[:MAX_TEXT * 3], kisaltildi=len(text) > MAX_TEXT * 3)
 
 
+# --- writes ---------------------------------------------------------------------
+# Every write runs the `hb` command itself (the CLI in this process, as `beyin.py hb ...`), so the
+# vault rules stay in one place: hb's validation, its registry checks, note_create and note_edit
+# with expected_sha256. This layer adds what a page needs on top: input limits, the panel's firm
+# filter as a write scope, and the revision the page saw (sha256 of the file) on every change.
+ID_DESENI = re.compile(r'[a-z0-9][a-z0-9-]{0,62}')  # hb's own id rule; hb's parser checks it again
+SHA_DESENI = re.compile(r'[0-9a-f]{64}')
+FIKIR_TURLERI = ('is', 'saas', 'yatirim', 'gelistirme', 'strateji')  # mirrors hb; hb's choices check again
+FIKIR_DURUMLARI = ('ham', 'degerlendiriliyor', 'kabul', 'red', 'uygulandi')
+SONUCLAR = ('ok', 'hata')
+KOKLER = {'karar': 'kararlar/', 'fikir': 'fikirler/', 'otomasyon': 'otomasyonlar/'}
+# An agent shell that started the server must not get this person's page edit marked as its own (#212).
+SESSION_VARIABLES = ('CLAUDE_CODE_SESSION_ID', 'PI_SESSION_ID')
+HB_KULLANICI_HATASI = ('HbHatasi', 'KapsamHatasi', 'ValueError', 'KeyError', 'SystemExit', 'ArgumentTypeError')
+CAKISMA = 'Kayıt siz gördükten sonra değişti; sayfayı yenileyip yeniden deneyin.'
+# A Git merge marker line in a note makes sync refuse the file and hb senkron stop (its CAKISMA_ISARETI).
+BIRLESME_ISARETI = re.compile(r'^(<{7}|>{7}|={7})(\s|$)')
+
+
+def _alan(data, name, what, limit, required=False, multiline=False):
+    """One text field: NFC, no control characters, trimmed, bounded."""
+    value = data.get(name)
+    if value is None or value == '':
+        if required:
+            raise MerkezHatasi(400, what + ' gerekli')
+        return None
+    if not isinstance(value, str):
+        raise MerkezHatasi(400, what + ' metin olmalı')
+    value = unicodedata.normalize('NFC', value).replace('\r\n', '\n').replace('\r', '\n')
+    value = ''.join(c for c in value if c in '\n\t' or unicodedata.category(c) != 'Cc')
+    if multiline:
+        lines = [' '.join(line.split()) for line in value.split('\n')]
+        if any(line.startswith('#') for line in lines):
+            raise MerkezHatasi(400, what + ' başlık satırı (#) içeremez')
+        if any(BIRLESME_ISARETI.match(line) for line in lines):
+            raise MerkezHatasi(400, what + ' Git birleştirme işareti satırı (<<<<<<<, =======, >>>>>>>) içeremez')
+        value = re.sub(r'\n{3,}', '\n\n', '\n'.join(lines)).strip()
+    else:
+        value = ' '.join(value.split())
+    if not value:
+        if required:
+            raise MerkezHatasi(400, what + ' gerekli')
+        return None
+    if len(value) > limit:
+        raise MerkezHatasi(400, what + ' en fazla ' + str(limit) + ' karakter olabilir')
+    return value
+
+
+def _liste_alani(data, name, what, limit, count):
+    values = data.get(name)
+    if values in (None, '', []):
+        return []
+    if not isinstance(values, list):
+        raise MerkezHatasi(400, what + ' bir liste olmalı')
+    out = []
+    for value in values:
+        item = _alan({'v': value}, 'v', what, limit)
+        if item and item not in out:
+            out.append(item)
+    if len(out) > count:
+        raise MerkezHatasi(400, what + ' en fazla ' + str(count) + ' tane olabilir')
+    return out
+
+
+def _kimlik(data, name, what, required=False):
+    value = data.get(name)
+    if value in (None, ''):
+        if required:
+            raise MerkezHatasi(400, what + ' gerekli')
+        return None
+    if not isinstance(value, str) or not ID_DESENI.fullmatch(value):
+        raise MerkezHatasi(400, what + ' geçersiz: küçük harf, rakam ve tire (en fazla 63 karakter)')
+    return value
+
+
+def _secim(data, name, what, allowed, required=False):
+    value = data.get(name)
+    if value in (None, ''):
+        if required:
+            raise MerkezHatasi(400, what + ' gerekli')
+        return None
+    if value not in allowed:
+        raise MerkezHatasi(400, what + ' geçersiz; izinli değerler: ' + ', '.join(allowed))
+    return value
+
+
+def _suzgec(kapsam, data):
+    """The panel's active firm filter (`suzgec`), with the GET filter's rules: fail-closed, known firm."""
+    value = data.get('suzgec')
+    if value in (None, ''):
+        return None
+    if not isinstance(value, str):
+        raise MerkezHatasi(400, 'Firma süzgeci metin olmalı')
+    if not kapsam.gecerli:
+        raise MerkezHatasi(400, 'Kayıt defteri (.hamzabeyin.json) okunamadığı için firma süzgeciyle yazılamaz')
+    if value not in kapsam.firmalar:
+        raise MerkezHatasi(400, 'Bilinmeyen firma')
+    return value
+
+
+def _kapsam_izni(kapsam, filtre, firms):
+    """With a firm filter on, only that firm's or unaffiliated records are written (403 otherwise)."""
+    for firm in firms:
+        if filtre and firm not in (None, filtre):
+            raise MerkezHatasi(403, 'Seçili firma süzgeci (' + str(kapsam.ad(filtre)) + ') dışındaki bir firmanın '
+                               'kaydına ya da projesine yazılamaz')
+
+
+def _yeni_kayit_kapsami(core, data):
+    """Scope of a new record: (filter, project, firm). A registry that cannot be read refuses firm-marked writes."""
+    kapsam = Kapsam(core.vault)
+    filtre = _suzgec(kapsam, data)
+    project = _kimlik(data, 'proje', 'Proje')
+    firm = _kimlik(data, 'firma', 'Firma')
+    if (project or firm) and not kapsam.gecerli:
+        raise MerkezHatasi(400, 'Kayıt defteri (.hamzabeyin.json) okunamadı; firmaya ya da projeye bağlı kayıt yazılamaz')
+    if firm and firm not in kapsam.firmalar:
+        raise MerkezHatasi(400, 'Bilinmeyen firma')
+    _kapsam_izni(kapsam, filtre, (firm, kapsam.proje_firmasi(project)))
+    return kapsam, filtre, project, firm
+
+
+def _kaynak_kapsami(core, kapsam, filtre, refs):
+    """Under a firm filter a source may not belong to another firm either (its link lands in the note)."""
+    if not filtre or not refs:
+        return
+    b = Baglam(core)
+    by_source = {_yol(r.get('source')): r for r in b.hepsi}
+    for ref in refs:
+        key = _yol(ref)
+        try:
+            record = by_source.get(key)
+            firm = b.firma_of.get(record['id']) if record is not None else None
+            if record is None:  # not in this view (not synced yet, or gated): the file's own markers decide
+                record = _kaynak_kaydi(core, key)
+                firm = kapsam.firma(record)
+            project_firm = kapsam.proje_firmasi(record.get('project')) if isinstance(record.get('project'), str) else None
+        except Exception:  # unreadable, unparsable or undecidable: fail closed while a filter is on
+            raise MerkezHatasi(400, 'Kaynağın firması belirlenemedi; süzgeç açıkken bu kaynak bağlanamaz: ' + ref) from None
+        _kapsam_izni(kapsam, filtre, (firm, project_firm))
+
+
+def _kaynak_kaydi(core, key):
+    """A source file's firm-relevant fields read from its own frontmatter (only inside the vault)."""
+    vault = Path(core.vault).resolve()
+    parts = Path(key).parts
+    if not key or Path(key).is_absolute() or re.match(r'^[A-Za-z]:', key) or '..' in parts:
+        raise ValueError('kaynak vault içinde göreli olmalı')
+    path = (vault / key).resolve()
+    if not path.is_relative_to(vault) or not path.is_file():
+        raise ValueError('kaynak bir dosya olmalı')
+    record = {'source': key}
+    if key.casefold().endswith('.md'):  # a non-Markdown file carries no frontmatter: its path decides
+        parse = importlib.import_module('beyin_v3_sync').parse
+        metadata, _ = parse(path.read_text(encoding='utf-8'))
+        if not isinstance(metadata, dict):
+            raise ValueError('frontmatter bir nesne olmalı')
+        record.update({k: metadata[k] for k in ('firma', 'project', 'kind', 'visibility') if k in metadata})
+    return record
+
+
+def _hedef(core, data, kind):
+    """The record a change targets, as this panel shows it; firm scope and the page's revision checked."""
+    ident = _kimlik(data, 'id', 'Kayıt kimliği', required=True)
+    expected = data.get('sha256')
+    if not isinstance(expected, str) or not SHA_DESENI.fullmatch(expected):
+        raise MerkezHatasi(400, 'Kaydın sürümü (sha256) gerekli; sayfayı yenileyin')
+    b = Baglam(core)
+    filtre = _suzgec(b.kapsam, data)
+    record = next((r for r in b.hepsi if r['id'] == ident and _tur(r) == kind), None)
+    if record is None:
+        if not b.kapsam.gecerli:  # the gate withholds firm-marked records: fail closed, whatever the id
+            raise MerkezHatasi(400, 'Kayıt defteri (.hamzabeyin.json) okunamadı; firma işaretli kayıtlar yazılamaz')
+        # Edited since the last sync, the record left the view as stale. The page proves it saw this
+        # revision only by sending the index's own hash back; then the honest answer is a conflict.
+        seen = next((r for r in b.tum if r.get('id') == ident and r.get('source_sha256') == expected), None)
+        if seen is not None and _tur(seen) == kind and _dosya_ozeti(core, seen.get('source')) != expected:
+            raise MerkezHatasi(409, CAKISMA)
+        raise MerkezHatasi(404, 'Kayıt bulunamadı ya da bu görünümde gösterilmiyor')
+    source = _yol(record.get('source'))
+    if not source.startswith(KOKLER[kind]):
+        raise MerkezHatasi(400, 'Bu kayıt ' + KOKLER[kind] + ' altında değil; panelden değil Obsidian’da düzenleyin')
+    _kapsam_izni(b.kapsam, filtre, (b.firma_of.get(ident), b.kapsam.proje_firmasi(record.get('project'))))
+    if _dosya_ozeti(core, source) != expected:
+        raise MerkezHatasi(409, CAKISMA)
+    return record
+
+
+def _dosya_ozeti(core, source):
+    """sha256 of the vault file's bytes, as note-read reports it; None when it cannot be read."""
+    try:
+        return hashlib.sha256((Path(core.vault) / _yol(source)).read_bytes()).hexdigest()
+    except (OSError, ValueError):
+        return None
+
+
+def _hb(core, *argv):
+    """`beyin.py hb <argv>` in this process; hb's refusal is a 400, a conflict a 409, anything else a 500."""
+    hidden = {name: os.environ.pop(name) for name in SESSION_VARIABLES if name in os.environ}
+    try:  # the server is single-threaded: no other request sees the variables gone
+        result, code = core.cli.main(['--vault', str(core.vault), '--state', str(core.state), 'hb', *argv],
+                                     return_result=True)
+    finally:
+        os.environ.update(hidden)
+    if not code:
+        return result if isinstance(result, dict) else {}
+    error = result if isinstance(result, dict) else {}
+    name = str(error.get('error') or '')
+    if 'Conflict' in name:
+        raise MerkezHatasi(409, CAKISMA)
+    if name in HB_KULLANICI_HATASI:
+        raise MerkezHatasi(400, _metin(error.get('message'), 300) or 'İstek reddedildi')
+    raise RuntimeError('hb ' + ' '.join(argv[:2]) + ' failed: ' + name)  # detail only in the private log
+
+
+def _tekrar(option, values):
+    return ['--' + option + '=' + value for value in values]
+
+
+def karar_ekle(core, data):
+    kapsam, filtre, project, firm = _yeni_kayit_kapsami(core, data)
+    title = _alan(data, 'baslik', 'Başlık', 160, required=True)
+    text = _alan(data, 'karar', 'Karar metni', 4000, required=True, multiline=True)
+    reason = _alan(data, 'gerekce', 'Gerekçe', 4000, multiline=True)
+    options = _liste_alani(data, 'alternatifler', 'Alternatif', 300, 10)
+    refs = _liste_alani(data, 'kaynaklar', 'Kaynak', 300, 20)
+    tags = _liste_alani(data, 'etiketler', 'Etiket', 40, 10)
+    _kaynak_kapsami(core, kapsam, filtre, refs)
+    argv = ['karar', 'ekle', '--baslik=' + title, '--karar=' + text]
+    argv += ['--gerekce=' + reason] if reason else []
+    argv += ['--proje=' + project] if project else []
+    argv += ['--firma=' + firm] if firm else []
+    argv += _tekrar('alternatif', options) + _tekrar('kaynak', refs) + _tekrar('etiket', tags)
+    result = _hb(core, *argv)
+    return {'durum': 'eklendi', 'id': result.get('id'), 'kaynak': result.get('source'), 'sha256': result.get('sha256')}
+
+
+def karar_degistir(core, data):
+    """A new decision record that supersedes this one; the old record stays (status degisti)."""
+    text = _alan(data, 'karar', 'Yeni karar metni', 4000, required=True, multiline=True)
+    title = _alan(data, 'baslik', 'Başlık', 160)
+    reason = _alan(data, 'gerekce', 'Gerekçe', 4000, multiline=True)
+    options = _liste_alani(data, 'alternatifler', 'Alternatif', 300, 10)
+    refs = _liste_alani(data, 'kaynaklar', 'Kaynak', 300, 20)
+    tags = _liste_alani(data, 'etiketler', 'Etiket', 40, 10)
+    record = _hedef(core, data, 'karar')
+    kapsam = Kapsam(core.vault)
+    _kaynak_kapsami(core, kapsam, _suzgec(kapsam, data), refs)
+    argv = ['karar', 'degistir', record['id'], '--karar=' + text]
+    argv += ['--baslik=' + title] if title else []
+    argv += ['--gerekce=' + reason] if reason else []
+    argv += _tekrar('alternatif', options) + _tekrar('kaynak', refs) + _tekrar('etiket', tags)
+    result = _hb(core, *argv)
+    return {'durum': 'degistirildi', 'eski': result.get('eski'), 'id': result.get('yeni'), 'kaynak': result.get('source'),
+            'eski_guncellendi': bool(result.get('eski_guncellendi'))}
+
+
+def fikir_ekle(core, data):
+    _, _, project, firm = _yeni_kayit_kapsami(core, data)
+    title = _alan(data, 'baslik', 'Başlık', 160, required=True)
+    kind = _secim(data, 'tur', 'Fikir türü', FIKIR_TURLERI, required=True)
+    state = _secim(data, 'durum', 'Fikir durumu', FIKIR_DURUMLARI) or 'ham'
+    body = _alan(data, 'aciklama', 'Açıklama', 4000, multiline=True)
+    remark = _alan(data, 'not', 'Not', 500)
+    tags = _liste_alani(data, 'etiketler', 'Etiket', 40, 10)
+    argv = ['fikir', 'ekle', '--baslik=' + title, '--tur=' + kind, '--durum=' + state]
+    argv += ['--aciklama=' + body] if body else []
+    argv += ['--not=' + remark] if remark else []
+    argv += ['--proje=' + project] if project else []
+    argv += ['--firma=' + firm] if firm else []
+    argv += _tekrar('etiket', tags)
+    result = _hb(core, *argv)
+    return {'durum': 'eklendi', 'id': result.get('id'), 'kaynak': result.get('source'), 'sha256': result.get('sha256')}
+
+
+def fikir_guncelle(core, data):
+    state = _secim(data, 'durum', 'Fikir durumu', FIKIR_DURUMLARI)
+    kind = _secim(data, 'tur', 'Fikir türü', FIKIR_TURLERI)
+    remark = _alan(data, 'not', 'Not', 500)
+    if not (state or kind or remark):
+        raise MerkezHatasi(400, 'Güncellenecek alan yok (durum, tür ya da not)')
+    record = _hedef(core, data, 'fikir')
+    argv = ['fikir', 'guncelle', record['id']]
+    argv += ['--durum=' + state] if state else []
+    argv += ['--tur=' + kind] if kind else []
+    argv += ['--not=' + remark] if remark else []
+    result = _hb(core, *argv)
+    return {'durum': 'guncellendi', 'id': record['id'], 'kaynak': result.get('source'),
+            'yazildi': bool(result.get('yazildi'))}
+
+
+def otomasyon_calisma(core, data):
+    outcome = _secim(data, 'sonuc', 'Çalışma sonucu', SONUCLAR, required=True)
+    summary = _alan(data, 'ozet', 'Özet', 500, required=True)
+    record = _hedef(core, data, 'otomasyon')
+    result = _hb(core, 'otomasyon', 'calisma', record['id'], '--sonuc=' + outcome, '--ozet=' + summary)
+    return {'durum': 'kaydedildi', 'id': record['id'], 'sonuc': result.get('sonuc'),
+            'hata_sayisi': result.get('hata_sayisi')}
+
+
 GET_ROUTES = {
     '/api/merkez/kayit': kayit,
     '/api/merkez/ozet': ozet,
@@ -727,5 +1033,12 @@ GET_ROUTES = {
     '/api/merkez/arastirmalar': arastirmalar,
     '/api/merkez/otomasyonlar': otomasyonlar,
 }
-POST_ROUTES = {}  # read-only in this iteration: writes stay the core panel's CLI commands
+# The panel runs these behind its Origin, session, JSON, X-Beyin-CSRF and read-only (403) checks.
+POST_ROUTES = {
+    '/api/merkez/karar/ekle': karar_ekle,
+    '/api/merkez/karar/degistir': karar_degistir,
+    '/api/merkez/fikir/ekle': fikir_ekle,
+    '/api/merkez/fikir/guncelle': fikir_guncelle,
+    '/api/merkez/otomasyon/calisma': otomasyon_calisma,
+}
 STATIC = {'/merkez.css': ui.MERKEZ_CSS, '/merkez.js': ui.MERKEZ_JS}

@@ -56,13 +56,24 @@ PYEOF
 echo "python: $("$PY" --version 2>&1), git: $(git --version)"
 
 adim "2/6 Kaynak kod: $KAYNAK"
-if [ -d "$KAYNAK/.git" ] && [ "$GUNCELLE" -eq 1 ]; then
-  git -C "$KAYNAK" pull --ff-only --quiet || hata "kaynak depo ileri sarilamadi; $KAYNAK icindeki yerel degisiklikleri kontrol et"
-elif [ -f "$KAYNAK/scripts/install_v3.py" ]; then
-  echo "git deposu olmayan kaynak klasoru kullaniliyor"
-else
+if [ ! -e "$KAYNAK" ]; then
   mkdir -p "$(dirname "$KAYNAK")"
   git clone --quiet "$FORK" "$KAYNAK"
+fi
+if [ -d "$KAYNAK/.git" ] && [ "$GUNCELLE" -eq 1 ]; then
+  # Install the latest release tag, never an unreleased commit of main: the stamped version then
+  # matches the published (signed) package and later `beyin.py update` runs keep working.
+  [ -z "$(git -C "$KAYNAK" status --porcelain --untracked-files=no)" ] \
+    || hata "$KAYNAK icinde commit edilmemis degisiklik var; once onlari ele al"
+  git -C "$KAYNAK" fetch --quiet --tags origin || hata "kaynak depo guncellenemedi"
+  ETIKET="$(git -C "$KAYNAK" tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)"
+  [ -n "$ETIKET" ] || hata "kaynak depoda release etiketi yok"
+  git -C "$KAYNAK" -c advice.detachedHead=false checkout --quiet "$ETIKET" || hata "$ETIKET etiketine gecilemedi"
+  echo "etiket: $ETIKET"
+elif [ -f "$KAYNAK/scripts/install_v3.py" ]; then
+  echo "kaynak klasoru oldugu gibi kullaniliyor"
+else
+  hata "$KAYNAK bir HamzaBeyin kaynak klasoru degil"
 fi
 SURUM="$(tr -d '[:space:]' < "$KAYNAK/VERSION")"
 echo "surum: $SURUM"
@@ -109,9 +120,11 @@ fi
 adim "5/6 Istemci kopruleri"
 if [ -n "$KOK" ]; then
   mkdir -p "$KOK"
-  "$PY" beyin.py bridge --harness claude --install --project-root "$KOK" >/dev/null && echo "claude koprusu kuruldu"
+  "$PY" beyin.py bridge --harness claude --install --project-root "$KOK" >/dev/null \
+    && echo "claude koprusu kuruldu" || echo "UYARI: claude koprusu kurulamadi (beyin.py bridge --harness claude --install)" >&2
   if command -v codex >/dev/null; then
-    "$PY" beyin.py bridge --harness codex --install --project-root "$KOK" >/dev/null && echo "codex koprusu kuruldu"
+    "$PY" beyin.py bridge --harness codex --install --project-root "$KOK" >/dev/null \
+      && echo "codex koprusu kuruldu" || echo "UYARI: codex koprusu kurulamadi (beyin.py bridge --harness codex --install)" >&2
   else
     echo "codex yok; atlandi"
   fi

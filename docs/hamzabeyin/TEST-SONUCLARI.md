@@ -86,3 +86,39 @@ Gerçek vault geçişinde üç hata bulunup düzeltildi:
 - macOS kurulumu, senkronun ikinci cihazda ilk alımı ve `hb cihaz kontrol` (Mac'e erişim yok).
 - Codex hook'larının gerçek bir Codex oturumunda tetiklenmesi.
 - GitHub release akışı: fork release'i yayınlanmadı, `beyin.py update` fork paketiyle denenmedi.
+
+## 7. İkinci tur (3.15.101), 2026-11-27
+
+### Yeni ve değişen paketlerin testleri (Windows 11, Python 3.14)
+
+| Paket | Test | Sonuç |
+|---|---|---|
+| `v3_hb_*test.py` (hepsi: kapsam, kayıt, yedek, senkron, güvenlik, sızıntı, fork koruması, state taşıma, imza, yayın, günlük bakım, Yakala GitHub, MCP) | 229 | OK (2 atlanan: Mac betiği testleri Windows'ta POSIX kabuğu ister) |
+| `v3_merkez*test.py` (kontrol merkezi ve yazma eylemleri) | 54 | OK |
+| `v3_releases_test`, `v3_web_test`, `v3_public_entry_test` | 73 | OK |
+| `v3_update_test`, `v3_releases_test`, `v3_secret_filter_test`, `v3_state_location_test` (imza kapısından sonra) | 104 | OK |
+| Mac kurulum betiği, Git Bash ile yerelde (`HB_BASH`) | 2 | OK |
+
+- **Ed25519:** RFC 8032 §7.1 test vektörleri (1-3) geçti. Bağımsız incelemede `cryptography` kütüphanesiyle 30 rastgele anahtar ve mesajda bayt düzeyinde aynı çıktı alındı.
+- **CI'ın bulduğu gerçek hata:** Ubuntu'da iki cihazlı Mac kurulum testi, macOS/Linux başlatıcılarının (`Beyni Güncelle.sh`) senkrona girdiğini yakaladı. Hariç tutma listesi düzeltildi, regresyon testi eklendi. Aynı CI koşusunda Ubuntu'da 4.549 testin geri kalanı geçti.
+- **Kontrol merkezi:** Geçici kurgusal bir vault'ta tarayıcıda uçtan uca denendi. Karar değiştirme sonrası eski kayıt `degisti`, yenisi `aktif` göründü; yerine geçme zinciri iki yönde de görünüyor; konsolda hata yok.
+
+### Gerçek vault (kişisel veri içermeyen özet)
+
+| Kontrol | Sonuç |
+|---|---|
+| 207 Claude proje hafızasının aktarımı | 207 yazıldı, 0 hata. Aktarılan notlarda firma izolasyonu `context --project` ile doğrulandı |
+| State taşıma | MSIX uyarısı kalktı. Vault hook'ları ve Claude/Codex köprülerinin hepsi yeni state'i gösteriyor. İndeks bütünlüğü `ok` |
+| `hb doktor` / `hb cihaz kontrol` | sorun yok |
+
+### Bağımsız kabul incelemesi (R2)
+
+- **Karar:** şartlı kabul. Kritik bulgu yok; 6 orta ve 10 düşük bulgu çıktı. Hepsi düzeltildi:
+  - **O-1:** State taşıma ve Mac kurulumu yalnız kurulu sürümle aynı ve temiz kaynaktan (Mac'te son release etiketinden) kurar.
+  - **O-2:** Yayın betiği taslağın commit'ini yerel HEAD ile karşılaştırır ve paketi yerelde yeniden derleyip içerik eşitliği arar.
+  - **O-3:** Gizli anahtar klasörü ve dosyası yalnız sahibine açıktır ve bu doğrulanır.
+  - **O-4:** Zamanlayıcı adları vault'a özgüdür.
+  - **O-5:** State kopyası runtime kilidi altında alınır; rapor, istemcilerin yeniden başlatılmasını söyler.
+  - **O-6:** Release doğrulama süresi 90/45 dakikadır.
+  - **D-1..D-10:** MCP varlık sızıntısı, birleştirme işaretleri, eşitlenmemiş kaynağın firması, belge tutarsızlıkları, güçlendirilmiş CI koruma testi ve diğerleri.
+- Düzeltmelerin her biri testle korunuyor. Ajanlar bunu kasıtlı bozma (mutasyon) denemeleriyle de doğruladı.

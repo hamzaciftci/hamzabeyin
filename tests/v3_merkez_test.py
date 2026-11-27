@@ -116,7 +116,7 @@ class MerkezAuthTest(MerkezFixture):
             self.assertEqual(response.status, 200, path)
             self.assertIn("default-src 'none'", response.getheader('Content-Security-Policy'))
 
-    def test_no_write_route_and_post_still_needs_csrf(self):
+    def test_read_routes_take_no_post_and_post_still_needs_csrf(self):
         response, _ = self.request('POST', '/api/merkez/ozet', self.write_headers(self.cookie, 'yanlis'), {})
         self.assertEqual(response.status, 403)
         response, _ = self.request('POST', '/api/merkez/ozet', self.write_headers(self.cookie, self.csrf), {})
