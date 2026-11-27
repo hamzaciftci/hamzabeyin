@@ -80,7 +80,7 @@ python beyin.py hb senkron durum
 - Uzak depo **private** olmalıdır. Public bir depo `gh` ile tespit edilirse reddedilir ve her push'tan önce yeniden kontrol edilir.
 - Git dizini vault dışındadır (`%USERPROFILE%\.hamzabeyin\vault.git`). Vault'a `.git` klasörü girmez.
 - Çakışmada sistem durur ve çakışan dosyaları listeler; hiçbir sürümü atmaz.
-- İkinci cihaz (macOS) kurulumu: [CIHAZLAR.md](CIHAZLAR.md).
+- İkinci cihaz (macOS) kurulumu tek betikle: `bash scripts/hb_mac_kurulum.sh --uzak <private-depo> --uzak-surumu-al`. Ayrıntı: [CIHAZLAR.md](CIHAZLAR.md).
 
 Vault aynı anda hem OneDrive hem Git ile senkron edilmemelidir. Biri seçilmelidir; ayrıntı CIHAZLAR.md'de.
 
@@ -114,7 +114,7 @@ Güncellemeler yalnız `hamzaciftci/hamzabeyin` fork'undan alınır. Release yay
 |---|---|
 | Hook bağlam enjekte etmiyor | `python beyin.py doctor`. Köprü kurulu değilse `python beyin.py bridge --harness claude --install` (Codex için `--harness codex`). |
 | Bir firma projesinde kayıtlar görünmüyor | Kayıt defteri hatalı olabilir (fail-closed). `hb doktor` hatayı gösterir. Proje `hb proje ekle --yol` ile kayıtlı mı, kontrol edin. |
-| Claude Desktop'tan kurulumdan sonra state yolu `Packages\…\LocalCache` altında | MSIX sanallaştırması. `hb cihaz kontrol` uyarı verir. Kurulumu normal bir terminalden yeniden çalıştırın. |
+| Claude Desktop'tan kurulumdan sonra state yolu `Packages\…\LocalCache` altında | MSIX sanallaştırması; `hb cihaz kontrol` uyarı verir. Kaynak depoda `python scripts/hb_state_tasi.py --vault <vault> --uygula` state'i `%USERPROFILE%\.hamzabeyin\state` altına taşır ve köprüleri günceller. |
 | `hb senkron` çıkış kodu 3 | Çakışma veya inceleme bekleyen dosya var. `hb senkron durum` dosyaları listeler. |
 | Dosyalarda CRLF satır sonları | Kaynak depoda `.gitattributes` LF ister. Windows'ta düzenleyicinin satır sonu ayarını LF yapın. |
 | Public repoya kişisel veri gitme riski | Kaynak depoda `python scripts/hb_git_hooks_kur.py`. Commit öncesi sızıntı taraması otomatik çalışır. |

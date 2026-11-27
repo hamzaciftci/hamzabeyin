@@ -1700,7 +1700,7 @@ def cihaz_kontrol(vault, state):
             if pin['msix_sanal']:
                 uyarilar.append('runtime state yolu MSIX sanallastirilmis (%LOCALAPPDATA%\\Packages\\...): calisir ama '
                                 'uygulama sifirlaninca silinir ve paket disi surecler (Codex, git hook, Gorev Zamanlayici) '
-                                'goremez; duzenli hb yedek al calistir')
+                                'goremez. Kalici cozum (kaynak depoda): python scripts/hb_state_tasi.py --vault <vault> --uygula')
             if not pin['bu_cihazda_var']:
                 sorunlar.append('.beyin-runtime.json icindeki state yolu bu cihazda yok (baska cihazdan esitlenmis olabilir; '
                                 'bu cihazda install_v3.py calistir)')
@@ -1712,8 +1712,8 @@ def cihaz_kontrol(vault, state):
         if git_service:
             sorunlar.append('senkron git dizini bir senkron klasorunde (' + git_service + ')')
     if msix_sanal(state) and not pin.get('msix_sanal'):
-        uyarilar.append('state yolu MSIX sanallastirilmis (%LOCALAPPDATA%\\Packages\\...): uygulama sifirlaninca silinir; '
-                        'duzenli hb yedek al calistir')
+        uyarilar.append('state yolu MSIX sanallastirilmis (%LOCALAPPDATA%\\Packages\\...): uygulama sifirlaninca silinir. '
+                        'Kalici cozum (kaynak depoda): python scripts/hb_state_tasi.py --vault <vault> --uygula')
     kok = hamzabeyin_kok()
     if msix_sanal(kok):
         sorunlar.append('HamzaBeyin klasoru MSIX sanallastirilmis bir yolda: ' + str(kok))

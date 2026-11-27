@@ -423,7 +423,7 @@ class DoktorCihazTest(HbFixture):
         self.assertTrue(result['runtime_pini']['msix_sanal'])
         self.assertTrue(result['state_msix_sanal'])
         self.assertEqual(sum('MSIX' in w for w in result['uyarilar']), 1)
-        self.assertTrue(any('hb yedek al' in w for w in result['uyarilar']))
+        self.assertTrue(any('hb_state_tasi.py' in w for w in result['uyarilar']))  # the permanent fix is named
         self.assertTrue(hb.msix_sanal('C:/Users/kullanici/AppData/Local/Packages/Kurgu_x/LocalCache/Local/a'))
         self.assertFalse(hb.msix_sanal('C:/Users/kullanici/AppData/Local/beyin-v3/a'))
 

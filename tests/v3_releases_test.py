@@ -254,11 +254,18 @@ class ReleasesTest(unittest.TestCase):
         data = b'synthetic ZIP'; raw = fixture(data=data)
         asset = raw['assets'][0]
         raw['assets'].append(dict(asset, id=457, name=asset['name'] + '.sha256', browser_download_url=asset['browser_download_url'] + '.sha256'))
+        # HAMZABEYIN: HB-02 the fork updater also requires an Ed25519 signature (test key, patched in).
+        import beyin_v3_imza as imza
+        seed = bytes(range(32))
+        raw['assets'].append(dict(asset, id=458, name=asset['name'] + '.sig', browser_download_url=asset['browser_download_url'] + '.sig'))
+        signature = imza.sign_release(seed, asset['name'], data).encode()
+        keys = patch.object(imza, 'RELEASE_KEYS', (imza.public_key(seed).hex(),))
+        keys.start(); self.addCleanup(keys.stop)
         for digest in (None, asset['digest']):
             raw['assets'][0]['digest'] = digest
             metadata = releases.release_metadata(raw)
             checksum = (hashlib.sha256(data).hexdigest() + '  ' + asset['name'] + '\n').encode()
-            with patch.object(releases, 'fetch_metadata', return_value=(metadata, None)), patch.object(releases, 'request_bytes', side_effect=[(data, {}), (checksum, {})]):
+            with patch.object(releases, 'fetch_metadata', return_value=(metadata, None)), patch.object(releases, 'request_bytes', side_effect=[(data, {}), (checksum, {}), (signature, {})]):
                 path, v = updater._download(self.root)
                 self.assertEqual(path.read_bytes(), data); self.assertEqual(v, '3.1.0')
             with patch.object(releases, 'fetch_metadata', return_value=(metadata, None)), patch.object(releases, 'request_bytes', side_effect=[(data, {}), (b'bad', {})]):

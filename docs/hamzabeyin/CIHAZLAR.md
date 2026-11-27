@@ -31,6 +31,17 @@ py -3 beyin.py hb senkron            # commit + pull --rebase + push + indeks sy
 
 ### 2. macOS (ikinci cihaz)
 
+Kısa yol, bütün adımları yapan betik (tekrar çalıştırmak güvenlidir):
+
+```bash
+git clone https://github.com/hamzaciftci/hamzabeyin.git ~/Developer/hamzabeyin
+bash ~/Developer/hamzabeyin/scripts/hb_mac_kurulum.sh   --uzak https://github.com/kurgu-kisi/kurgu-vault.git --vault ~/HamzaBeyin   --proje-koku ~/Projeler --uzak-surumu-al
+```
+
+Betik sırasıyla şunları yapar: gereksinimleri denetler, kaynağı günceller, kurar, senkronu kurup çeker (kurulum şablonları uzak sürümle değiştirilir), Claude/Codex köprülerini kurar ve `hb cihaz kontrol` çalıştırır. iCloud/OneDrive altındaki bir vault yolunu reddeder. İki cihazlı akış CI'da macOS ve Linux'ta uçtan uca test edilir (`tests/v3_hb_mac_kurulum_test.py`).
+
+Elle kurulum:
+
 1. Boş bir klasör aç (ör. `~/Belgeler/kurgu-vault`).
 2. HamzaBeyin'i bu klasöre `install_v3.py` ile kur. Kurulum bu cihazın `beyin.py`, `.beyin-runtime.json`, hook ve state dosyalarını yazar. Bunlar senkrona girmez.
 3. Senkronu kur ve çalıştır:
@@ -81,7 +92,14 @@ Sonrasında her iki cihazda düzenli olarak `hb senkron` çalıştır: çalışm
   - Codex, git hook'ları ve Görev Zamanlayıcı bu klasörü göremez.
   - Claude sıfırlanınca klasör silinir.
   - Bu yüzden HamzaBeyin'in kendi klasörü (yedekler, `vault.git`, `senkron.json`) Windows'ta `%USERPROFILE%\.hamzabeyin` altındadır.
-  - `hb cihaz kontrol` state yolu `Packages\…\LocalCache` altındaysa uyarır. Böyle bir kurulum çalışır, ama düzenli `hb yedek al` gerekir. Kalıcı çözüm için kurulumu paket dışı bir terminalden (PowerShell) yeniden yap.
+  - `hb cihaz kontrol` state yolu `Packages\…\LocalCache` altındaysa uyarır. Kalıcı çözüm state'i taşımaktır:
+
+    ```powershell
+    python scripts/hb_state_tasi.py --vault <vault>            # plan
+    python scripts/hb_state_tasi.py --vault <vault> --uygula   # taşı
+    ```
+
+    Betik state'i `%USERPROFILE%\.hamzabeyin\state\<anahtar>` altına kopyalar (SQLite yedekleme API'siyle, bütünlük denetimiyle), kurulumu yeni yolla yeniler ve eski state'e bağlı Claude/Codex köprülerini aynı proje kökleriyle yeniden kurar. Eski klasör geri dönüş için silinmez.
 - **State, SQLite ve yedek klasörü asla bir senkron klasöründe (OneDrive, iCloud, Dropbox, Google Drive) tutulmaz.** Senkron servisi açık bir SQLite dosyasını yarım kopyalayıp bozabilir. `hb cihaz kontrol` ve `hb doktor` bunu sorun olarak bildirir (çıkış kodu 1). `hb yedek al` ve `hb senkron kur` de böyle bir hedefi reddeder.
 - İndeks türetilmiş veridir. `hb senkron` her çalışmada en sonda motorun `sync()` çağrısıyla yerel indeksi günceller. İndeks bozulursa ya da cihaz yenilenirse:
 

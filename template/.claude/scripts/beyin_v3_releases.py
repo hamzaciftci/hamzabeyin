@@ -118,6 +118,14 @@ def release_metadata(release):
                 or checksum[0].get('browser_download_url') != checksum_url):
             raise ReleaseError('invalid_checksum_asset')
     if not digest and not checksum_url: raise ReleaseError('missing_package_digest')
+    # HAMZABEYIN: HB-02 Ed25519 release signature (<package>.sig); beyin_v3_update._download requires it.
+    signature = [a for a in assets if isinstance(a, dict) and a.get('name') == expected + '.sig']
+    signature_url = None
+    if signature:
+        signature_url = url + '.sig'
+        if (len(signature) != 1 or signature[0].get('state') != 'uploaded'
+                or signature[0].get('browser_download_url') != signature_url):
+            raise ReleaseError('invalid_signature_asset')
     published = release.get('published_at')
     if not isinstance(published, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z', published):
         raise ReleaseError('invalid_release_date')
@@ -126,7 +134,7 @@ def release_metadata(release):
     return {'release_id': release['id'], 'version': v, 'published_at': published,
             'release_url': web + 'tag/' + tag, 'asset_id': asset['id'], 'asset_name': expected,
             'asset_url': url, 'asset_size': size, 'asset_sha256': digest[7:] if digest else None,
-            'checksum_url': checksum_url}
+            'checksum_url': checksum_url, 'signature_url': signature_url}  # HAMZABEYIN: HB-02
 
 
 def fetch_metadata(etag=None):

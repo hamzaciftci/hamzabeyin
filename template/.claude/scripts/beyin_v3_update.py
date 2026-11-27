@@ -286,6 +286,15 @@ def _download(directory, with_metadata=False):
             raise ValueError('release checksum file mismatch')
     elif not expected:
         raise ValueError('release package has no external checksum')
+    # HAMZABEYIN: HB-02 a fork package installs only with a valid Ed25519 signature from an embedded key.
+    import beyin_v3_imza as imza
+    if not metadata.get('signature_url'):
+        raise ValueError('release package is not signed')
+    signature, _ = releases.request_bytes(metadata['signature_url'], imza.MAX_SIGNATURE_FILE)
+    try:
+        imza.verify_release(metadata['asset_name'], data, signature)
+    except imza.ImzaHatasi as exc:
+        raise ValueError('release signature invalid: ' + str(exc)) from None
     path = Path(directory) / metadata['asset_name']
     path.write_bytes(data)
     if with_metadata:
