@@ -200,6 +200,9 @@ class GunlukTest(Fixture):
         (self.vault / 'notes/kurgu-not.md').write_text('Kurgu içerik\n', encoding='utf-8', newline='\n')
         self.fake = SahteZamanlayici()
 
+    def windows(self):
+        return patch.object(hb.sys, 'platform', 'win32')
+
     def gunluk(self, code, **patches):
         def ag_yok(*args, **kwargs):
             raise AssertionError('ag cagrisi yapilmamali')
@@ -223,10 +226,13 @@ class GunlukTest(Fixture):
         self.assertEqual(result['status'], 'ok')
         yedek = result['adimlar'][2]
         self.assertTrue(Path(yedek['zip']).is_file())
-        self.assertEqual(Path(yedek['zip']).parent, hb.varsayilan_yedek_klasoru().resolve())
+        with self.windows():  # the run above used the Windows layout; compute the expectation the same way
+            self.assertEqual(Path(yedek['zip']).parent, hb.varsayilan_yedek_klasoru().resolve())
         self.assertEqual(yedek['tut'], 14)
         rapor = Path(result['rapor'])
-        self.assertEqual(rapor, (hbg.rapor_klasoru() / (date.today().isoformat() + '-' + hbg.vault_anahtari(self.vault) + '.json')).resolve())
+        with self.windows():
+            klasor = hbg.rapor_klasoru()
+        self.assertEqual(rapor, (klasor / (date.today().isoformat() + '-' + hbg.vault_anahtari(self.vault) + '.json')).resolve())
         self.assertFalse(rapor.is_relative_to(self.vault))
         saved = json.loads(rapor.read_text(encoding='utf-8'))
         self.assertEqual(saved['ozet'], result['ozet'])
@@ -268,7 +274,8 @@ class GunlukTest(Fixture):
         self.assertEqual(result['adimlar'][1]['ozet']['plana_cekilen'], 1)
 
     def test_report_retention_keeps_newest_thirty(self):
-        klasor = hbg.rapor_klasoru()
+        with self.windows():
+            klasor = hbg.rapor_klasoru()
         klasor.mkdir(parents=True)
         anahtar = hbg.vault_anahtari(self.vault)
         eski = ['2020-01-%02d-%s.json' % (d, anahtar) for d in range(1, 32)] + ['2020-02-%02d-%s.json' % (d, anahtar) for d in range(1, 5)]
