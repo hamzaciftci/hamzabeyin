@@ -163,7 +163,78 @@ class FirmaProjeTest(HbFixture):
         self.assertEqual((meta['firma'], meta['durum']), ('firma-b', 'beklemede'))
         self.hb('proje', 'bagla', 'tasinan', '--firmasiz')
         self.assertNotIn('firma', self.meta('notes/tasinan/genel-bakis.md'))
+        self.assertEqual(self.registry()['firmasiz_projeler'], ['tasinan'])
         self.fail_hb('proje', 'bagla', 'yok-proje', '--firma', 'firma-a', contains='bulunamadi')
+
+    def test_deliberately_firmless_project_silences_doktor_and_firm_link_clears_it(self):
+        self.hb('firma', 'ekle', 'kuzey', '--ad', 'Kuzey', '--tur', 'danismanlik')
+        self.hb('proje', 'ekle', 'kisisel-arac', '--kapsam-yok')
+        # Elle yazilmis (kind proje olmayan) ama proje kapsaminda duran bir not da isaretlenebilir.
+        (self.vault / 'notes/elle-proje').mkdir(parents=True)
+        (self.vault / 'notes/elle-proje/genel-bakis.md').write_text('# Elle\n', encoding='utf-8')
+        (self.vault / '.beyin-projects.json').write_text(json.dumps({'folders': {'notes/elle-proje': 'elle-proje'}}),
+                                                         encoding='utf-8')
+        kod = 1 if hb.cihaz_kontrol(self.vault, self.state)['sorunlar'] else 0
+        uyari = ' '.join(self.hb('doktor', code=kod)['uyarilar'])
+        self.assertIn('kisisel-arac', uyari)
+        self.assertIn('elle-proje', uyari)
+        self.assertIn('--firmasiz', uyari)
+        self.hb('proje', 'bagla', 'kisisel-arac', '--firmasiz')
+        self.hb('proje', 'bagla', 'elle-proje', '--firmasiz')
+        self.hb('proje', 'bagla', 'elle-proje', '--firmasiz')  # ikinci kez: tekrar eklenmez
+        self.assertEqual(self.registry()['firmasiz_projeler'], ['elle-proje', 'kisisel-arac'])
+        self.assertEqual((self.vault / 'notes/elle-proje/genel-bakis.md').read_text(encoding='utf-8'), '# Elle\n')
+        doktor = self.hb('doktor', code=kod)
+        self.assertNotIn('firmaya bagli olmayan', ' '.join(doktor['uyarilar']))
+        self.assertEqual(doktor['bilincli_firmasiz'], ['elle-proje', 'kisisel-arac'])
+        # Firmaya baglaninca bilincli firmasiz listesinden cikar.
+        self.hb('proje', 'bagla', 'kisisel-arac', '--firma', 'kuzey')
+        self.assertEqual(self.registry()['firmasiz_projeler'], ['elle-proje'])
+        self.assertEqual(self.registry()['firmalar']['kuzey']['projeler'], ['kisisel-arac'])
+        self.assertEqual(self.hb('doktor', code=kod)['bilincli_firmasiz'], ['elle-proje'])
+
+    def test_inconsistent_or_malformed_firmless_list_is_reported_not_fatal(self):
+        self.hb('firma', 'ekle', 'kuzey', '--ad', 'Kuzey', '--tur', 'danismanlik')
+        self.hb('proje', 'ekle', 'ortak', '--firma', 'kuzey', '--kapsam-yok')
+        data = self.registry()
+        data['firmasiz_projeler'] = ['ortak']
+        (self.vault / '.hamzabeyin.json').write_text(json.dumps(data), encoding='utf-8')
+        kod = 1 if hb.cihaz_kontrol(self.vault, self.state)['sorunlar'] else 0
+        doktor = self.hb('doktor', code=kod)
+        self.assertTrue(any('hem firmasiz isaretli hem firma kuzey' in u for u in doktor['uyarilar']), doktor['uyarilar'])
+        self.assertEqual(doktor['bilincli_firmasiz'], [])
+        # Izolasyon kapisi listeyi okumaz: kapsam modulu projeyi hala kati firmaya ait sayar.
+        import beyin_v3_kapsam as kapsam
+        self.assertEqual(kapsam.firm_of_project(kapsam.load_registry(self.vault), 'ortak'), 'kuzey')
+        self.assertTrue(kapsam.is_strict(kapsam.load_registry(self.vault), 'kuzey'))
+        # Harf farki celiskiyi gizlemez.
+        data['firmasiz_projeler'] = ['ORTAK']
+        (self.vault / '.hamzabeyin.json').write_text(json.dumps(data), encoding='utf-8')
+        doktor = self.hb('doktor', code=kod)
+        self.assertTrue(any('hem firmasiz isaretli hem firma kuzey' in u for u in doktor['uyarilar']), doktor['uyarilar'])
+        self.assertEqual(doktor['bilincli_firmasiz'], [])
+        # Bozuk bicim: doktor uyarir, yazan komutlar reddeder (sessizce ezmez).
+        self.hb('proje', 'ekle', 'baska', '--kapsam-yok')
+        for bozuk in ('ortak', {'bozuk': 1}, ['ortak', 3]):
+            data['firmasiz_projeler'] = bozuk
+            (self.vault / '.hamzabeyin.json').write_text(json.dumps(data), encoding='utf-8')
+            doktor = self.hb('doktor', code=kod)
+            self.assertTrue(any('firmasiz_projeler gecersiz' in u for u in doktor['uyarilar']), doktor['uyarilar'])
+            self.fail_hb('proje', 'bagla', 'baska', '--firmasiz', contains='firmasiz_projeler gecersiz')
+            self.assertEqual(self.registry()['firmasiz_projeler'], bozuk)
+
+    def test_firmless_mark_keeps_the_unmapped_folder_warning_and_proje_ekle_clears_it(self):
+        self.hb('firma', 'ekle', 'kuzey', '--ad', 'Kuzey', '--tur', 'danismanlik')
+        # Kapsamda olmayan, kind proje olmayan dagnik bir klasor: isaretlense de eslenmemis uyarisi kalir.
+        (self.vault / 'notes/daginik').mkdir(parents=True)
+        (self.vault / 'notes/daginik/genel-bakis.md').write_text('# Daginik\n', encoding='utf-8')
+        self.hb('proje', 'bagla', 'daginik', '--firmasiz')
+        kod = 1 if hb.cihaz_kontrol(self.vault, self.state)['sorunlar'] else 0
+        self.assertIn('notes/daginik', ' '.join(self.hb('doktor', code=kod)['uyarilar']))
+        # proje ekle --firma, projeyi bilincli firmasiz listesinden cikarir.
+        self.hb('proje', 'ekle', 'daginik', '--firma', 'kuzey', '--kapsam-yok')
+        self.assertEqual(self.registry()['firmasiz_projeler'], [])
+        self.assertNotIn('hem firmasiz', ' '.join(self.hb('doktor', code=kod)['uyarilar']))
 
 
 class KararTest(HbFixture):

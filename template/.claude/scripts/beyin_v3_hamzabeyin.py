@@ -140,7 +140,8 @@ def add_parser(sub):
     p = proje.add_parser('bagla', help='Projeyi bir firmaya bagla veya repo/yol/durum guncelle')
     p.add_argument('id', type=_id)
     p.add_argument('--firma', type=_id)
-    p.add_argument('--firmasiz', action='store_true', help='Projeyi her firmadan ayir')
+    p.add_argument('--firmasiz', action='store_true',
+                   help='Projeyi her firmadan ayir ve bilincli firmasiz olarak kaydet (hb doktor uyarmaz)')
     p.add_argument('--repo')
     p.add_argument('--yol')
     p.add_argument('--durum')
@@ -906,6 +907,33 @@ def _proje_notu(vault, proje):
     return 'notes/' + proje + '/genel-bakis.md'
 
 
+def _bilincli_firmasiz(data):
+    """Kayit defterindeki `firmasiz_projeler` listesi; bicimi bozuksa bos kume (doktor ayrica uyarir)."""
+    value = (data or {}).get('firmasiz_projeler')
+    if not isinstance(value, list):
+        return set()
+    return {item for item in value if isinstance(item, str) and item}
+
+
+def _firmasiz_bicimi_gecerli(data):
+    value = (data or {}).get('firmasiz_projeler', [])
+    return isinstance(value, list) and all(isinstance(item, str) and item for item in value)
+
+
+def _katla_id(value):
+    return unicodedata.normalize('NFC', value).strip().casefold()
+
+
+def _firmasizdan_cikar(data, proje_id):
+    """Proje bir firmaya yazilirken bilincli firmasiz listesinden cikarilir; degistiyse True."""
+    bilincli = _bilincli_firmasiz(data)
+    kalan = {p for p in bilincli if _katla_id(p) != _katla_id(proje_id)}
+    if kalan == bilincli:
+        return False
+    data['firmasiz_projeler'] = sorted(kalan)
+    return True
+
+
 def _proje_meta(vault, proje):
     path = vault / _proje_notu(vault, proje)
     if not path.is_file():
@@ -965,7 +993,11 @@ def _proje_ekle(baglam, args):
     # (hb doktor "kayit defterinde olmayan proje klasorleri" uyarisinin onerdigi duzeltme).
     yazilan = None
     if args.firma:
+        if not _firmasiz_bicimi_gecerli(data):
+            raise HbHatasi('kayit defterinde firmasiz_projeler gecersiz (liste ve yalniz metin olmali); '
+                           '.hamzabeyin.json dosyasini duzeltin')
         data['firmalar'][args.firma].setdefault('projeler', []).append(args.id)
+        _firmasizdan_cikar(data, args.id)
         yazilan = baglam.defter_yaz(data, eski)
     note = None
     if not not_var:
@@ -999,12 +1031,25 @@ def _proje_bagla(baglam, args):
         raise HbHatasi('proje bulunamadi: ' + args.id + ' (hb proje ekle)')
     yazilan = None
     hedef = None if args.firmasiz else (args.firma or onceki)
-    if hedef != onceki:
+    degisti = hedef != onceki
+    if degisti:
         for value in data['firmalar'].values():
             if args.id in value.get('projeler', []):
                 value['projeler'].remove(args.id)
         if hedef:
             data['firmalar'][hedef].setdefault('projeler', []).append(args.id)
+    # Bilincli firmasiz projeler kayit defterinde tutulur: not bicimine dokunulmaz, izolasyon kapisi
+    # bu listeyi okumaz (firmasiz proje zaten acik kapsamdadir); yalniz hb doktor uyarisini susturur.
+    if (args.firmasiz or hedef) and not _firmasiz_bicimi_gecerli(data):
+        raise HbHatasi('kayit defterinde firmasiz_projeler gecersiz (liste ve yalniz metin olmali); '
+                       '.hamzabeyin.json dosyasini duzeltin')
+    bilincli = _bilincli_firmasiz(data)
+    if args.firmasiz and _katla_id(args.id) not in {_katla_id(p) for p in bilincli}:
+        data['firmasiz_projeler'] = sorted(bilincli | {args.id})
+        degisti = True
+    elif hedef and _firmasizdan_cikar(data, args.id):
+        degisti = True
+    if degisti:
         yazilan = baglam.defter_yaz(data, eski)
     note = None
     meta = _proje_meta(baglam.vault, args.id)
@@ -1779,6 +1824,16 @@ def doktor(baglam):
                         ' - firma isareti tasiyan kayitlar gizlenir (fail-closed)')
     firmalar = data.get('firmalar', {})
     kayitli = {p: key for key, value in firmalar.items() for p in value.get('projeler', [])}
+    bilincli = _bilincli_firmasiz(data)
+    if not _firmasiz_bicimi_gecerli(data):
+        uyarilar.append('kayit defterinde firmasiz_projeler gecersiz (liste ve yalniz metin olmali); yok sayildi')
+    kayitli_anahtar = {_katla_id(p): firma for p, firma in kayitli.items()}
+    bilincli_anahtar = {_katla_id(p) for p in bilincli}
+    celisen = sorted(p for p in bilincli if _katla_id(p) in kayitli_anahtar)
+    for proje_id in celisen:
+        firma = kayitli_anahtar[_katla_id(proje_id)]
+        uyarilar.append('proje ' + proje_id + ' hem firmasiz isaretli hem firma ' + firma +
+                        ' altinda; firma gecerli (hb proje bagla ' + proje_id + ' --firma ' + firma + ')')
     notes = vault / 'notes'
     eslenmemis, firmasiz = [], []
     try:  # hb proje ekle ile firmasiz kaydedilen elle yazilmis notlar proje kapsaminda durur
@@ -1793,14 +1848,16 @@ def doktor(baglam):
             if child.name in kayitli:
                 continue
             if (meta is not None and meta.get('kind') == 'proje') or 'notes/' + child.name in kapsamli:
-                firmasiz.append(child.name)
+                if _katla_id(child.name) not in bilincli_anahtar:
+                    firmasiz.append(child.name)
             else:
                 eslenmemis.append('notes/' + child.name)
     if eslenmemis:
         uyarilar.append('kayit defterinde olmayan proje klasorleri: ' + ', '.join(eslenmemis[:20]) +
                         ' (hb proje ekle <id> [--firma F] ile kaydet)')
     if firmasiz:
-        uyarilar.append('firmaya bagli olmayan projeler: ' + ', '.join(firmasiz[:20]))
+        uyarilar.append('firmaya bagli olmayan projeler: ' + ', '.join(firmasiz[:20]) +
+                        ' (firmaya bagla: hb proje bagla <id> --firma F; bilincli firmasizsa: --firmasiz)')
     for key, value in sorted(firmalar.items()):
         if value.get('izolasyon') == 'kati' and not value.get('klasorler'):
             uyarilar.append('kati firma ' + key + ' icin klasorler bos: yalniz firma/proje alanli kayitlar izole edilir')
@@ -1816,6 +1873,7 @@ def doktor(baglam):
     calisma = calisma_sistemi_ozet(vault)
     uyarilar += ['calisma-sistemi: ' + s for s in calisma.pop('uyarilar')]
     return {'status': 'ok' if not sorunlar else 'sorunlu', 'firma_sayisi': len(firmalar), 'proje_sayisi': len(kayitli),
+            'bilincli_firmasiz': sorted(set(bilincli) - set(celisen)),
             'sorunlar': sorunlar, 'uyarilar': uyarilar, 'cihaz': cihaz, 'calisma_sistemi': calisma}
 
 

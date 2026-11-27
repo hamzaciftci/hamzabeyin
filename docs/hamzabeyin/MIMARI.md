@@ -64,6 +64,7 @@ Vault kökünde `.hamzabeyin.json` dosyası bulunur. `beyin.py hb firma …` ve 
 - `izolasyon: "kati"`: Firmaya ait kayıtlar yalnız o firmanın kapsamında görülür. Danışmanlık yapılan firmalar için varsayılan budur.
 - `izolasyon: "acik"`: Kayıtlar her yerde görülür. Kendi ürünlerim ve kişisel projeler için kullanılır.
 - Bir projenin hiçbir firmaya bağlı olmaması mümkündür. Bu durumda upstream davranışı aynen geçerlidir.
+- İsteğe bağlı üst düzey `firmasiz_projeler` listesi (`["kisisel-arac"]`), bilinçli olarak firmasız tutulan projeleri kaydeder (`hb proje bagla <id> --firmasiz`). Yalnız `hb doktor` uyarısını etkiler. Kapsam kapısı bu listeyi okumaz; bir proje hem listede hem bir firmada görünürse firma geçerlidir.
 
 ### 3.2 Kaydın firması (tenant)
 

@@ -74,6 +74,7 @@ hb proje durum kurgu-site [--limit 5]
   - Proje durumu yalnız frontmatter'da (`durum`) tutulur. Gövdeye yazılmaz, böylece `bagla --durum` ile çelişmez. Durumu bilinmeyen proje için `--durum bilinmiyor` kullanılır.
 - `bagla` projeyi firmalar arasında taşır.
   - Notun frontmatter'ı yalnız not hb ile oluşturulmuşsa (`kind: proje`) güncellenir. Elle yazılmış notun biçimine dokunulmaz; sonuçta buna dair bir not döner.
+  - `--firmasiz`, projeyi her firmadan ayırır. Proje kayıt defterinin `firmasiz_projeler` listesine "bilinçli olarak firmasız" diye eklenir; `hb doktor` bu projeler için "firmaya bağlı olmayan projeler" uyarısı vermez, onları `bilincli_firmasiz` alanında listeler. Liste yalnız bu uyarıyı etkiler; firma kapsamı ve izolasyon kapısı listeyi okumaz. Proje sonradan `bagla --firma F` ya da `ekle --firma F` ile firmaya yazılınca listeden çıkar. Bir proje hem listede hem bir firmada görünürse (harf farkı gözetilmez) firma geçerlidir ve doktor uyarır. İşaret "kayıt defterinde olmayan proje klasörleri" uyarısını susturmaz; o klasör önce `hb proje ekle` ile kapsama alınmalıdır. Liste bozuksa (liste değilse ya da metin olmayan öğe içeriyorsa) doktor uyarır ve listeye yazan komutlar dosya elle düzeltilene kadar reddedilir.
 - `durum` tek seferlik proje özetidir. Bölümleri:
   - genel bakış
   - açık görevler (`tasks/`, `project` eşleşen, `done` veya `cancelled` olmayan)
