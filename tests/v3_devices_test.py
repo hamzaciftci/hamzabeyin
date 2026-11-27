@@ -145,7 +145,10 @@ class DetectTest(Base):
         vault, state = self.machine()
         git(vault, "init", "-q", "-b", "main")
         link = self.tmp / "link"
-        link.symlink_to(vault, target_is_directory=True)
+        try:  # HAMZABEYIN: Windows'ta symlink ayricalik ister (WinError 1314); upstream kalibi gibi atla
+            link.symlink_to(vault, target_is_directory=True)
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f"symlinks unavailable: {exc}")
         found = devices.detect(link, state)["git"]
         self.assertEqual(found, {"repository": True, "git_dir_inside_vault": True, "git_file_in_vault": False})
 

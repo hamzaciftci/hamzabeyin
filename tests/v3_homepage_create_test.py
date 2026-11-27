@@ -376,7 +376,10 @@ class HomepageCreateTest(unittest.TestCase):
                 self.assertEqual(before, self.snapshot())
         bad.unlink()
         link = self.vault / 'notes/link.md'
-        link.symlink_to(self.vault / 'notes/aksam.md')
+        try:  # HAMZABEYIN: Windows'ta symlink ayricalik ister (WinError 1314); upstream kalibi gibi atla
+            link.symlink_to(self.vault / 'notes/aksam.md')
+        except (OSError, NotImplementedError) as exc:
+            self.skipTest(f'symlinks unavailable: {exc}')
         before = self.snapshot()
         req = self.request(selections=[{'source': 'notes/link.md', 'fields': [
             {'field': 'facts.gorusme', 'label': 'Tarih', 'editable': True}]}])
