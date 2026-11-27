@@ -28,8 +28,9 @@ class LauncherTest(unittest.TestCase):
             suffix = '.cmd' if os.name == 'nt' else ('.command' if sys.platform == 'darwin' else '.sh')
             launcher = next(vault / name for name in plans if name.endswith(suffix))
             cmd = subprocess.list2cmdline([str(launcher)]) if os.name == 'nt' else ['/bin/sh', str(launcher)]
+            # HAMZABEYIN: yeni yazilan betigi Defender bulut taramasi ~10 sn bekletebiliyor; 10 sn sinir kirilgandi
             result = subprocess.run(cmd, shell=os.name == 'nt', cwd=temp, stdin=subprocess.DEVNULL,
-                                    capture_output=True, timeout=10)
+                                    capture_output=True, timeout=60)
             self.assertEqual(result.returncode, 23, 'Launcher must not mask updater failures')
             self.assertEqual(json.loads((vault / 'invoked.json').read_text()), ['update'])
             if sys.platform.startswith('linux'):
