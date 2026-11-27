@@ -54,6 +54,11 @@ def default_target(vault: Path, home: Path) -> Path:
     return base / 'hamzabeyin' / 'state' / key
 
 
+def _key(path) -> str:
+    """Comparable form of a path: symlinks resolved (macOS /var -> /private/var), case folded on Windows."""
+    return os.path.normcase(os.path.realpath(os.path.abspath(str(path))))
+
+
 def pinned_state(vault: Path) -> Path:
     pin = vault / '.beyin-runtime.json'
     try:
@@ -174,12 +179,12 @@ def _arguments(command: str, flag: str) -> list[str]:
 
 def bridge_plan(home: Path, old: Path) -> list[dict]:
     plans = []
-    old_key = os.path.normcase(os.path.abspath(old))
+    old_key = _key(old)
     for harness, (folder, name) in BRIDGES.items():
         commands = bridge_commands(home / folder / name)
         if not commands:
             continue
-        states = {os.path.normcase(os.path.abspath(s)) for c in commands for s in _arguments(c, '--state')}
+        states = {_key(s) for c in commands for s in _arguments(c, '--state')}
         if states != {old_key}:
             plans.append({'harness': harness, 'eylem': 'atlandi', 'neden': 'baska bir state ya da vault kopruye sahip'})
             continue
@@ -268,10 +273,10 @@ def tasi(vault: Path, target: Path | None = None, version: str | None = None, ho
     try:
         report['kurulum'] = {'status': run_installer(vault, target, version).get('status')}
     except TasimaHatasi:
-        if created and os.path.normcase(str(pinned_state(vault))) == os.path.normcase(str(old)):
+        if created and _key(pinned_state(vault)) == _key(old):
             shutil.rmtree(target, ignore_errors=True)  # nothing points at the copy yet: retry starts clean
         raise
-    if os.path.normcase(str(pinned_state(vault))) != os.path.normcase(str(target)):
+    if _key(pinned_state(vault)) != _key(target):
         raise TasimaHatasi('kurulumdan sonra runtime pini yeni state yolunu gostermiyor')
     report['kopruler'] = [reinstall_bridge(vault, plan, home) if plan['eylem'] == 'yeniden-kur' else plan
                           for plan in report['kopruler']]

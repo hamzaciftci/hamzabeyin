@@ -55,7 +55,7 @@ class StateTasiTest(unittest.TestCase):
         report = tasi.tasi(self.vault, self.new, home=self.home, kaynaktan=True)
         self.assertEqual(report['status'], 'plan')
         self.assertFalse(self.new.exists())
-        self.assertEqual(os.path.normcase(str(self.pin())), os.path.normcase(str(self.old)))
+        self.assertEqual(tasi._key(self.pin()), tasi._key(self.old))
 
     def test_move_repoints_runtime_hooks_and_bridge_and_keeps_old_state(self):
         self.run_ok([self.vault / 'beyin.py', 'bridge', '--harness', 'claude', '--install',
@@ -64,14 +64,17 @@ class StateTasiTest(unittest.TestCase):
         report = tasi.tasi(self.vault, self.new, home=self.home, apply=True, kaynaktan=True)
         self.assertEqual(report['status'], 'tasindi', report)
         self.assertEqual(report['kopya']['sqlite_butunluk'], 'ok')
-        self.assertEqual(os.path.normcase(str(self.pin())), os.path.normcase(str(self.new)))
+        self.assertEqual(tasi._key(self.pin()), tasi._key(self.new))
         # The vault's own hooks and the global bridge now name the new state, never the old one.
+        # Paths compare after symlink resolution (macOS /var -> /private/var); the old one never remains.
         local = (self.vault / '.claude' / 'settings.local.json').read_text(encoding='utf-8')
-        commands = tasi.bridge_commands(self.vault / '.claude' / 'settings.local.json') or [local]
-        self.assertFalse(any(str(self.old) in tasi.decode_command(c) for c in commands))
+        for old_form in {str(self.old), os.path.realpath(self.old)}:
+            self.assertNotIn(old_form, tasi.decode_command(local))
+            self.assertNotIn(old_form.replace('\\', '\\\\'), local)
         bridge = tasi.bridge_commands(self.home / '.claude' / 'settings.json')
         self.assertTrue(bridge)
-        self.assertTrue(all(str(self.new) in c and str(self.old) not in c for c in bridge), bridge)
+        states = {tasi._key(s) for c in bridge for s in tasi._arguments(c, '--state')}
+        self.assertEqual(states, {tasi._key(self.new)}, bridge)
         self.assertEqual([b['status'] for b in report['kopruler']], ['kuruldu'])
         # The old folder is untouched; the copied index still answers queries.
         self.assertEqual((self.old / 'memory.sqlite3').read_bytes(), before)
@@ -105,7 +108,7 @@ class StateTasiTest(unittest.TestCase):
             with self.assertRaises(tasi.TasimaHatasi):
                 tasi.tasi(self.vault, self.new, home=self.home, apply=True, kaynaktan=True)
         self.assertFalse(self.new.exists())
-        self.assertEqual(os.path.normcase(str(self.pin())), os.path.normcase(str(self.old)))
+        self.assertEqual(tasi._key(self.pin()), tasi._key(self.old))
 
     def test_bridge_owned_by_another_state_is_left_alone(self):
         other = Path(self.tmp.name) / 'baska-state'
