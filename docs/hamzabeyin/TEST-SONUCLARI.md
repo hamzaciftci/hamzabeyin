@@ -150,4 +150,6 @@ CI'ın bu turda yakaladığı iki gerçek hata:
   - Bu testte kullanıcının kendi (firmasız) projelerinden birinin altındaki üç notun içeriğinin A firmasına ait olduğu görüldü. Notlara `firma` işareti eklendi ve artık yalnız A firmasının kapsamında görünüyorlar (vault kararı).
 - `hb gunluk` gerçek vault'ta elle çalıştırıldı: çıkış 0, bütün adımlar temiz.
   - Tek uyarı firmasız projeler (beklenen). Rapor vault dışında.
-- Günlük görevin işletim sisteminin zamanlayıcısına kaydı **yapılmadı**: oturumun izin sistemi kalıcı sistem değişikliğini engelledi. Kullanıcı tek komutla kaydedebilir (KURULUM §7).
+- Günlük görev kaydı ilk denemede oturumun izin sistemince engellendi. Kullanıcının açık onayından sonra `hb gunluk zamanla --uygula` ile kaydedildi:
+  - Görev Zamanlayıcı'dan geri okunan komut beklenenle eşleşti (`eslesti`).
+  - `gunluk-bakim` otomasyon kaydı, görev gerçekten bulunduğu için `aktif` oldu. İlk çalışma ertesi gün 09:00.
