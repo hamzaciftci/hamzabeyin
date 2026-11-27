@@ -122,3 +122,32 @@ Gerçek vault geçişinde üç hata bulunup düzeltildi:
   - **O-6:** Release doğrulama süresi 90/45 dakikadır.
   - **D-1..D-10:** MCP varlık sızıntısı, birleştirme işaretleri, eşitlenmemiş kaynağın firması, belge tutarsızlıkları, güçlendirilmiş CI koruma testi ve diğerleri.
 - Düzeltmelerin her biri testle korunuyor. Ajanlar bunu kasıtlı bozma (mutasyon) denemeleriyle de doğruladı.
+
+### Tam paket ve CI (son kod)
+
+| Ortam | Sonuç |
+|---|---|
+| Yerel Windows, tam paket (3 izole parça, 4.626 test) | 0 başarısız. 2 hata: symlink yetkisi (`WinError 1314`), değiştirilmemiş upstream'de de aynı. 227 atlanan |
+| CI `V3 offline platform contracts` (9c4a5ded): Ubuntu, macOS, Windows × Python 3.11, 3.13 | 6/6 başarılı |
+| CI `Verified V3 release package` (9c4a5ded): derleme, 6 platformda tam paket, retrieval kapıları, 3.0.2, 3.1.0 ve ara sürümden yükseltme, geri alma ve kurtarma, taslak | hepsi başarılı |
+| CI `HamzaBeyin fork guards`, `windows` | başarılı |
+
+CI'ın bu turda yakaladığı iki gerçek hata:
+
+1. Linux'ta platform yamasının yalnız çağrı sırasında geçerli olması (test hatası).
+2. macOS'ta `/var` → `/private/var` sembolik bağı yüzünden state taşımanın pin karşılaştırmasının başarısız olması (kod hatası).
+
+İkincisi Windows'ta bir junction üzerinden yerelde yeniden üretildi; ikisi de düzeltildi.
+
+### İmzalı yayın ve gerçek güncelleme
+
+- `v3.15.101` yayınlandı. CI taslağı, yerelde aynı commit'ten derlenen paketle **içerik olarak aynı** çıktı. Paket yerel anahtarla imzalandı (`19bbe894bdd7c33c`). Yayından sonra herkese açık API'den gerçek güncelleyici yoluyla indirildi: boyut, digest, `.sha256` ve imza doğrulandı.
+- Kişisel vault `beyin.py update` ile 3.15.100'den 3.15.101'e güncellendi (`status: updated`). Sonraki denetim `noop` döndü.
+  - Kurulu kodda imza kapısı ve gömülü açık anahtar var. `hb doktor` sorun bulmadı.
+- MCP sunucusunun gerçek vault'ta duman testi:
+  - Beş araç listelendi.
+  - A firmasının kapsamında B firmasına ait kayıt yok.
+  - Bu testte kullanıcının kendi (firmasız) projelerinden birinin altındaki üç notun içeriğinin A firmasına ait olduğu görüldü. Notlara `firma` işareti eklendi ve artık yalnız A firmasının kapsamında görünüyorlar (vault kararı).
+- `hb gunluk` gerçek vault'ta elle çalıştırıldı: çıkış 0, bütün adımlar temiz.
+  - Tek uyarı firmasız projeler (beklenen). Rapor vault dışında.
+- Günlük görevin işletim sisteminin zamanlayıcısına kaydı **yapılmadı**: oturumun izin sistemi kalıcı sistem değişikliğini engelledi. Kullanıcı tek komutla kaydedebilir (KURULUM §7).

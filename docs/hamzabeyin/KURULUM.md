@@ -97,6 +97,10 @@ Vault aynı anda hem OneDrive hem Git ile senkron edilmemelidir. Biri seçilmeli
 | Otomasyon kaydı | `python beyin.py hb otomasyon ekle …`, ardından `hb otomasyon dogrula <id> --aktif-et` |
 | Kontrol merkezi | `python beyin.py web ac` (ilk sayfa *Merkez*; `--read-only` ile yazma kapalı) |
 | Sağlık kontrolü | `python beyin.py doctor` ve `python beyin.py hb doktor` |
+| Günlük bakım (doktor, otomasyon doğrulama, yedek, senkron durumu) | `python beyin.py hb gunluk` |
+| Günlük bakımı her gün 09:00'da çalıştırmak | `python beyin.py hb gunluk zamanla --saat 09:00` (plan), ardından aynı komut `--uygula` ile |
+| Hafızayı MCP istemcilerine açmak (salt okunur) | `python beyin.py mcp [--proje P]` ([uygulama/05](uygulama/05-mcp.md)) |
+| Kontrol merkezinde karar, fikir ve otomasyon sonucu yazmak | `python beyin.py web ac` (yazma açık); salt okunur için `--read-only` |
 
 Otomasyonlar `plan` durumunda başlar. Gerçek zamanlayıcıda (Görev Zamanlayıcı, launchd, cron) bulunmadıkça `aktif` olmazlar. Dış sistemlere dokunan otomasyonlar ayrıca açık yetki onayı ister (`--yetki-onayi-kim`, `--yetki-onayi-kapsam`).
 
